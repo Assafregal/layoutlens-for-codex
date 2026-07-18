@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "LayoutLens for Codex",
+  "version": "0.2.5",
+  "description": "Visually rearrange a live web UI and export an implementation-ready request for Codex.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs",
+    "downloads",
+    "unlimitedStorage",
+    "clipboardWrite"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Edit this UI with LayoutLens",
+    "default_popup": "popup.html"
+  }
+}

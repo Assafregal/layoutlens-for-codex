@@ -1,0 +1,18 @@
+# Local editor and Codex state
+.agents/
+.codex/
+
+# Generated extension packages
+dist/
+*.zip
+*.crx
+*.pem
+
+# Dependency and test artifacts
+node_modules/
+coverage/
+
+# Operating-system files
+.DS_Store
+Thumbs.db
+Desktop.ini

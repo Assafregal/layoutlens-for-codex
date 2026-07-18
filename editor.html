@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LayoutLens Editor</title>
+    <link rel="stylesheet" href="editor.css">
+  </head>
+  <body>
+    <nav class="ribbon" aria-label="Editing controls">
+      <div class="brand"><span class="brand-mark">L</span><strong>LayoutLens</strong></div>
+      <div class="ribbon-divider"></div>
+      <div class="ribbon-group compact">
+        <button data-command="undo" title="Undo (Ctrl+Z)">↶<span>Undo</span></button>
+        <button data-command="redo" title="Redo (Ctrl+Y)">↷<span>Redo</span></button>
+      </div>
+      <div class="ribbon-divider"></div>
+      <div class="ribbon-group">
+        <button data-command="duplicate" title="Duplicate (Ctrl+D)">▣<span>Duplicate</span></button>
+        <button data-command="hide" title="Hide selected (Delete)">⌫<span>Hide</span></button>
+        <button data-command="reset" title="Reset selected">↺<span>Reset</span></button>
+      </div>
+      <div class="ribbon-divider"></div>
+      <div class="ribbon-group">
+        <button data-command="align-left" title="Align left">⇤<span>Left</span></button>
+        <button data-command="align-center" title="Align center">↔<span>Center</span></button>
+        <button data-command="align-right" title="Align right">⇥<span>Right</span></button>
+        <button data-command="align-top" title="Align top">↥<span>Top</span></button>
+        <button data-command="align-middle" title="Align middle">↕<span>Middle</span></button>
+        <button data-command="align-bottom" title="Align bottom">↧<span>Bottom</span></button>
+      </div>
+      <div class="ribbon-divider"></div>
+      <div class="ribbon-group">
+        <button data-command="distribute-h" title="Distribute horizontally">⬌<span>Distribute H</span></button>
+        <button data-command="distribute-v" title="Distribute vertically">⬍<span>Distribute V</span></button>
+      </div>
+      <div class="ribbon-zoom">
+        <span id="zoom-label">100%</span>
+        <input id="zoom" type="range" min="25" max="150" value="100">
+        <button id="fit-slide">Fit</button>
+      </div>
+      <div class="ribbon-tip">Hold S: box cursor · Release S: move cursor · Ctrl+click: multi-select</div>
+      <div class="title-actions">
+        <button class="secondary" id="download-zip">Download ZIP</button>
+      </div>
+    </nav>
+
+    <div class="edge-handle edge-top" aria-hidden="true"></div>
+    <div class="edge-handle edge-left" aria-hidden="true"></div>
+    <div class="edge-handle edge-right" aria-hidden="true"></div>
+    <div class="codex-actions">
+      <section class="quick-guide" id="quick-guide" aria-labelledby="quick-guide-title" hidden>
+        <h2 id="quick-guide-title">Quick guide</h2>
+        <p>Select an item, then drag it or use its handles. Your edits become visual instructions for Codex.</p>
+        <ul>
+          <li><kbd>Ctrl + click</kbd><span>Add or remove an item</span></li>
+          <li><kbd>Hold S + drag</kbd><span>Box select; right encloses, left touches</span></li>
+          <li><kbd>Hold B</kbd> <span>Preview the original page</span></li>
+          <li><kbd>Ctrl Z / Y</kbd> <span>Undo or redo</span></li>
+          <li><kbd>Ctrl D</kbd> <span>Duplicate selection</span></li>
+          <li><kbd>Arrows</kbd> <span>Nudge 1px; hold Shift for 10px</span></li>
+          <li><kbd>Delete</kbd> <span>Hide selection</span></li>
+        </ul>
+      </section>
+      <div class="codex-action-row">
+        <button class="guide-toggle" id="guide-toggle" type="button" aria-label="Show quick guide and keyboard shortcuts" aria-controls="quick-guide" aria-expanded="false" title="Quick guide and keyboard shortcuts">i</button>
+        <button class="codex-export" id="export-codex" type="button" title="Save this visual request for Codex">
+          <span class="codex-export-icon" aria-hidden="true">&#8599;</span>
+          <span>Export to Codex</span>
+        </button>
+      </div>
+    </div>
+
+    <main class="workspace">
+      <aside class="layers-panel">
+        <div class="panel-heading">
+          <div><strong>Components</strong><span id="component-count"></span></div>
+          <input id="layer-search" type="search" placeholder="Find a component…">
+        </div>
+        <div id="layers" class="layers"></div>
+      </aside>
+
+      <section class="canvas-area" id="canvas-area">
+        <div id="slide-shell" class="slide-shell">
+          <div id="slide" class="slide" tabindex="0" aria-label="Editable captured page">
+            <canvas id="base-canvas" aria-label="Captured page"></canvas>
+            <div id="masks"></div>
+            <div id="objects"></div>
+            <svg id="annotation-arrows" aria-hidden="true">
+              <defs>
+                <marker id="note-arrowhead" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+                  <path d="M0,0 L8,4 L0,8 Z"></path>
+                </marker>
+              </defs>
+              <g id="annotation-lines"></g>
+            </svg>
+            <div id="annotations"></div>
+            <div id="selection-toolbar" class="selection-toolbar" hidden>
+              <button data-selection-command="hide" title="Hide">Hide</button>
+              <button data-selection-command="duplicate" title="Duplicate (Ctrl+D)">Duplicate</button>
+              <button data-selection-command="reset" title="Reset">Reset</button>
+              <button data-selection-command="note" title="Add a note with an arrow">Add note</button>
+              <button data-selection-command="parent" title="Select containing component">Parent</button>
+            </div>
+          </div>
+        </div>
+        <div id="empty-state" class="empty-state" hidden>
+          <h2>No capture found</h2>
+          <p>Open a web page and start a new capture from the LayoutLens extension.</p>
+        </div>
+      </section>
+
+      <aside class="format-panel">
+        <div class="panel-heading"><strong>Format component</strong></div>
+        <div id="no-selection" class="no-selection">Select a component to edit its size, position, rotation, and implementation note.</div>
+        <form id="format-form" hidden>
+          <label class="full">Component<input id="field-label" readonly></label>
+          <div class="field-grid">
+            <label>X<input id="field-x" type="number" step="1"></label>
+            <label>Y<input id="field-y" type="number" step="1"></label>
+            <label>Width<input id="field-width" type="number" min="8" step="1"></label>
+            <label>Height<input id="field-height" type="number" min="8" step="1"></label>
+          </div>
+          <label class="full">Rotation<input id="field-rotation" type="number" step="1"></label>
+          <label class="full">Note for Codex<textarea id="field-note" rows="5" placeholder="Example: Make this the primary action and keep it visible on scroll."></textarea></label>
+          <label class="selector-label full">DOM selector<textarea id="field-selector" rows="3" readonly></textarea></label>
+          <button type="button" class="danger" id="hide-selected">Hide component</button>
+        </form>
+        <div class="help-card">
+          <strong>Think in intent, not pixels</strong>
+          <p>Move things freely. Codex receives the geometry as a design hint and rebuilds it with the app’s real layout system.</p>
+        </div>
+      </aside>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="workspace-dialog" class="dialog-backdrop" hidden>
+      <section class="dialog workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="workspace-title">
+        <button class="dialog-close" id="close-workspace-dialog" aria-label="Close">×</button>
+        <div class="folder-icon" aria-hidden="true">⌂</div>
+        <h2 id="workspace-title">Choose the project Codex should edit</h2>
+        <p>In the Explorer window, select the <strong>root folder of your app or repository</strong>—the folder that contains its source code, such as <code>package.json</code>, <code>src</code>, or <code>.git</code>.</p>
+        <div class="save-explanation">
+          <strong>Why LayoutLens needs this</strong>
+          <p>It will save this visual request inside the selected project so Codex can read it directly:</p>
+          <code>.codex/ui-requests/ui-request-[date]/</code>
+          <p>The folder contains the before image, target image, structured changes, notes, and prompt. Nothing is uploaded by LayoutLens.</p>
+        </div>
+        <div class="dialog-actions split-actions">
+          <button class="secondary" id="workspace-zip">Download ZIP instead</button>
+          <div>
+            <button class="secondary" id="cancel-workspace">Cancel</button>
+            <button class="primary" id="choose-workspace">Choose project folder</button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div id="export-dialog" class="dialog-backdrop" hidden>
+      <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="export-title">
+        <button class="dialog-close" id="close-dialog" aria-label="Close">×</button>
+        <div class="success-icon">✓</div>
+        <h2 id="export-title">Ready for Codex</h2>
+        <p id="export-message"></p>
+        <textarea id="export-prompt" rows="10" readonly></textarea>
+        <div class="dialog-actions">
+          <button class="secondary" id="copy-again">Copy prompt again</button>
+          <button class="primary" id="done-dialog">Done</button>
+        </div>
+      </section>
+    </div>
+
+    <script src="selection-geometry.js"></script>
+    <script src="zip.js"></script>
+    <script src="editor.js"></script>
+  </body>
+</html>
