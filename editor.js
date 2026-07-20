@@ -27,10 +27,10 @@ const ui = Object.fromEntries([
   "fit-slide", "no-selection", "format-form", "field-label", "field-x", "field-y",
   "field-width", "field-height", "field-rotation", "field-note", "field-selector",
   "hide-selected", "toast", "empty-state", "export-dialog", "export-message",
-  "export-prompt", "close-dialog", "done-dialog", "copy-again", "export-codex", "download-zip",
+  "export-prompt", "close-dialog", "done-dialog", "copy-again", "export-codex",
   "annotation-arrows", "annotation-lines", "annotations", "selection-toolbar",
   "workspace-dialog", "close-workspace-dialog", "cancel-workspace", "choose-workspace", "workspace-zip",
-  "guide-toggle", "quick-guide"
+  "guide-toggle", "quick-guide", "mode-hud", "mode-label", "mode-help"
 ].map((id) => [id, document.getElementById(id)]));
 
 init().catch((error) => {
@@ -108,6 +108,11 @@ function bindEvents() {
   document.addEventListener("pointerup", onPointerUp);
   document.addEventListener("pointerleave", hideEdgeOverlays);
   document.addEventListener("keydown", onKeyDown);
+  for (const handle of document.querySelectorAll(".edge-handle")) {
+    const showPanel = () => showEdgeOverlay(handle.dataset.edge);
+    handle.addEventListener("focus", showPanel);
+    handle.addEventListener("click", showPanel);
+  }
   document.addEventListener("keyup", (event) => {
     if (event.key === "Control") state.controlPressed = false;
     if (event.key.toLowerCase() === "s") setToolMode("move", false);
@@ -159,7 +164,6 @@ function bindEvents() {
   document.addEventListener("pointerdown", (event) => {
     if (!event.target.closest(".codex-actions")) closeQuickGuide();
   });
-  ui["download-zip"].addEventListener("click", downloadZip);
   ui["close-workspace-dialog"].addEventListener("click", closeWorkspaceDialog);
   ui["cancel-workspace"].addEventListener("click", closeWorkspaceDialog);
   ui["choose-workspace"].addEventListener("click", () => {
@@ -215,7 +219,20 @@ function render() {
   renderSelectionToolbar();
   renderLayers();
   renderFormatPanel();
+  renderCommandStates();
   ui["component-count"].textContent = `${state.items.size} found`;
+}
+
+function renderCommandStates() {
+  const selectedCount = state.selection.size;
+  for (const button of document.querySelectorAll("[data-command]")) {
+    const command = button.dataset.command;
+    if (command === "undo") button.disabled = state.historyIndex <= 0;
+    else if (command === "redo") button.disabled = state.historyIndex >= state.history.length - 1;
+    else if (command.startsWith("distribute-")) button.disabled = selectedCount < 3;
+    else if (command.startsWith("align-")) button.disabled = selectedCount < 2;
+    else button.disabled = selectedCount === 0;
+  }
 }
 
 function renderObjects() {
@@ -667,6 +684,12 @@ function onKeyDown(event) {
     setToolMode("box", !event.repeat);
     return;
   }
+  if (event.key === "Escape" && !ui["workspace-dialog"].hidden) {
+    event.preventDefault(); closeWorkspaceDialog(); return;
+  }
+  if (event.key === "Escape" && !ui["export-dialog"].hidden) {
+    event.preventDefault(); closeDialog(); return;
+  }
   if (!editingText && event.key === "Escape") {
     event.preventDefault();
     closeQuickGuide();
@@ -679,12 +702,12 @@ function onKeyDown(event) {
     document.body.classList.add("show-before");
     return;
   }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+  if (!editingText && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
     event.preventDefault();
     runCommand(event.shiftKey ? "redo" : "undo");
     return;
   }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
+  if (!editingText && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
     event.preventDefault(); runCommand("redo"); return;
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d" && !editingText) {
@@ -916,19 +939,31 @@ function isAdditiveSelection(event) {
 function setToolMode(mode, showFeedback = true) {
   const changed = state.toolMode !== (mode === "box" ? "box" : "move");
   state.toolMode = mode === "box" ? "box" : "move";
-  ui.slide.classList.toggle("box-select-mode", state.toolMode === "box");
-  if (changed && showFeedback) showToast("Box Select — release S to return to Move");
+  const boxMode = state.toolMode === "box";
+  ui.slide.classList.toggle("box-select-mode", boxMode);
+  document.body.classList.toggle("box-mode", boxMode);
+  ui["mode-label"].textContent = boxMode ? "Box select" : "Move";
+  ui["mode-help"].textContent = boxMode ? "Drag → encloses · ← touches" : "Hold S for box select";
+  if (changed && showFeedback) ui["mode-hud"].classList.add("mode-changed");
+  if (!boxMode) ui["mode-hud"].classList.remove("mode-changed");
 }
 
 function updateEdgeOverlays(event) {
   if (!event) return;
   const body = document.body;
-  const topOpen = event.clientY <= 7 || (body.classList.contains("show-top") && event.clientY <= 90);
-  const leftOpen = event.clientX <= 7 || (body.classList.contains("show-left") && event.clientX <= 254);
-  const rightOpen = event.clientX >= window.innerWidth - 7 || (body.classList.contains("show-right") && event.clientX >= window.innerWidth - 274);
+  const edge = event.target.closest?.(".edge-handle")?.dataset.edge;
+  const topOpen = edge === "top" || event.clientY <= 9 || (body.classList.contains("show-top") && event.clientY <= 66);
+  const leftOpen = edge === "left" || event.clientX <= 9 || (body.classList.contains("show-left") && event.clientX <= 276);
+  const rightOpen = edge === "right" || event.clientX >= window.innerWidth - 9 || (body.classList.contains("show-right") && event.clientX >= window.innerWidth - 300);
   body.classList.toggle("show-top", topOpen);
   body.classList.toggle("show-left", leftOpen);
   body.classList.toggle("show-right", rightOpen);
+}
+
+function showEdgeOverlay(edge) {
+  document.body.classList.toggle("show-top", edge === "top");
+  document.body.classList.toggle("show-left", edge === "left");
+  document.body.classList.toggle("show-right", edge === "right");
 }
 
 function hideEdgeOverlays() {
@@ -974,10 +1009,12 @@ function restoreHistory(direction) {
 
 function openWorkspaceDialog() {
   ui["workspace-dialog"].hidden = false;
+  requestAnimationFrame(() => ui["choose-workspace"].focus());
 }
 
 function closeWorkspaceDialog() {
   ui["workspace-dialog"].hidden = true;
+  ui["export-codex"].focus();
 }
 
 async function exportToCodex(mode = "folder") {
@@ -998,10 +1035,10 @@ async function exportToCodex(mode = "folder") {
       const root = await getWorkspaceDirectory();
       if (root) {
         const savedPath = `.codex/ui-requests/${requestName}/`;
-        const artifacts = await buildArtifacts(savedPath);
-        await writeArtifacts(root, requestName, artifacts);
+        const artifacts = await buildArtifacts(savedPath, root.name);
+        const saved = await LayoutLensWorkspaceExport.writeArtifacts(root, requestName, artifacts);
         await navigator.clipboard.writeText(artifacts.prompt);
-        showExportDialog(`Saved ${artifacts.files.length} files to ${savedPath} and copied the prompt. Paste it into Codex and press Enter.`, artifacts.prompt);
+        showExportDialog(`Saved and verified ${saved.fileCount} files in the selected project “${saved.projectName}” at ${savedPath}. The prompt was copied; paste it into Codex and press Enter.`, artifacts.prompt);
         return;
       }
     } catch (error) {
@@ -1024,27 +1061,13 @@ async function exportToCodex(mode = "folder") {
   }
 }
 
-async function downloadZip() {
-  ui["download-zip"].disabled = true;
-  try {
-    const name = makeRequestName();
-    const artifacts = await buildArtifacts(null);
-    await downloadArtifactsZip(name, artifacts);
-    showToast("ZIP downloaded");
-  } catch (error) {
-    showToast(error.message || "ZIP export failed");
-  } finally {
-    ui["download-zip"].disabled = false;
-  }
-}
-
-async function buildArtifacts(path) {
+async function buildArtifacts(path, projectName = null) {
   const targetBlob = await renderTargetBlob();
   const hasNotes = [...state.items.values()].some((item) => !item.hidden && item.note?.trim());
   const annotatedBlob = hasNotes ? await renderTargetBlob(true) : null;
   const beforeBlob = await dataUrlToBlob(state.session.screenshot);
   const changes = changeManifest();
-  const prompt = buildPrompt(path);
+  const prompt = buildPrompt(path, projectName);
   const encoder = new TextEncoder();
   const files = [
       { name: "before.png", data: new Uint8Array(await beforeBlob.arrayBuffer()) },
@@ -1079,9 +1102,9 @@ function changeManifest() {
   };
 }
 
-function buildPrompt(path) {
+function buildPrompt(path, projectName = null) {
   const location = path
-    ? `The UI request is in \`${path}\`.`
+    ? `The UI request is in \`${path}\` inside the selected project folder${projectName ? ` \`${projectName}\`` : ""}.`
     : "The attached ZIP contains a UI request with before.png, target.png, changes.json, and prompt.md.";
   const annotationGuidance = [...state.items.values()].some((item) => item.note?.trim())
     ? "\n- Use `annotated.png` to read the arrow-linked design notes. Its note boxes and arrows are instructions, not UI to implement."
@@ -1217,35 +1240,32 @@ function drawWrappedText(context, text, x, y, maxWidth, lineHeight, maxLines) {
 
 async function getWorkspaceDirectory() {
   if (!("showDirectoryPicker" in window)) return null;
-  let handle = await directoryStore.get();
-  if (handle) {
-    const options = { mode: "readwrite" };
-    if (await handle.queryPermission(options) !== "granted" && await handle.requestPermission(options) !== "granted") handle = null;
-  }
-  if (!handle) {
-    handle = await window.showDirectoryPicker({ id: "layoutlens-workspace", mode: "readwrite", startIn: "documents" });
-    await directoryStore.set(handle);
-  }
+  const previous = await directoryStore.get();
+  const pickerOptions = {
+    id: "layoutlens-workspace",
+    mode: "readwrite",
+    startIn: previous || "documents"
+  };
+  const handle = await window.showDirectoryPicker(pickerOptions);
+  await directoryStore.set(handle);
   return handle;
-}
-
-async function writeArtifacts(root, requestName, artifacts) {
-  const codex = await root.getDirectoryHandle(".codex", { create: true });
-  const requests = await codex.getDirectoryHandle("ui-requests", { create: true });
-  const folder = await requests.getDirectoryHandle(requestName, { create: true });
-  for (const file of artifacts.files) {
-    const handle = await folder.getFileHandle(file.name, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(file.data);
-    await writable.close();
-  }
 }
 
 async function downloadArtifactsZip(name, artifacts) {
   const blob = LayoutLensZip.create(artifacts.files);
   const url = URL.createObjectURL(blob);
   try {
-    await chrome.downloads.download({ url, filename: `${name}.zip`, saveAs: true });
+    if (globalThis.chrome?.downloads?.download) {
+      await chrome.downloads.download({ url, filename: `${name}.zip`, saveAs: true });
+    } else {
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${name}.zip`;
+      anchor.hidden = true;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+    }
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
@@ -1282,9 +1302,13 @@ function showExportDialog(message, prompt) {
   ui["export-message"].textContent = message;
   ui["export-prompt"].value = prompt;
   ui["export-dialog"].hidden = false;
+  requestAnimationFrame(() => ui["done-dialog"].focus());
 }
 
-function closeDialog() { ui["export-dialog"].hidden = true; }
+function closeDialog() {
+  ui["export-dialog"].hidden = true;
+  ui["export-codex"].focus();
+}
 
 function createRemovalPatch(rect) {
   const width = 40;

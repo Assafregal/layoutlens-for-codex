@@ -12,6 +12,9 @@ dist/
 node_modules/
 coverage/
 
+# Separately versioned website
+website/
+
 # Operating-system files
 .DS_Store
 Thumbs.db

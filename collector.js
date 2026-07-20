@@ -30,7 +30,7 @@
     const structural = [...document.querySelectorAll("div, li")].filter(isVisualContainer);
     const candidates = [...new Set([...explicit, ...structural])];
     const byBounds = new Map();
-    for (const item of candidates.map(toDescriptor).filter(Boolean)) {
+    for (const item of candidates.map(analyzeCandidate).filter(Boolean)) {
       const key = [item.rect.x, item.rect.y, item.rect.width, item.rect.height]
         .map(Math.round)
         .join(":");
@@ -43,7 +43,7 @@
       .sort((a, b) => b.selectionPriority - a.selectionPriority || (b.rect.width * b.rect.height) - (a.rect.width * a.rect.height))
       .slice(0, 180)
       .sort((a, b) => (b.rect.width * b.rect.height) - (a.rect.width * a.rect.height))
-      .map((item, index) => ({ ...item, id: `el-${index + 1}` }));
+      .map((item, index) => toDescriptor(item, index));
 
     return { viewport, elements };
   }
@@ -61,24 +61,35 @@
     return hasSurface || hasLayoutIdentity;
   }
 
-  function toDescriptor(element) {
+  function analyzeCandidate(element) {
     const rect = element.getBoundingClientRect();
-    const style = getComputedStyle(element);
     if (!isUsableRect(rect)) return null;
+    const style = getComputedStyle(element);
     if (style.visibility === "hidden" || style.display === "none" || Number(style.opacity) === 0) return null;
 
     return {
-      tag: element.tagName.toLowerCase(),
-      role: element.getAttribute("role") || implicitRole(element),
+      element,
+      style,
       selectionPriority: selectionPriority(element, style),
-      label: labelFor(element),
-      selector: selectorFor(element),
       rect: {
         x: round(rect.x),
         y: round(rect.y),
         width: round(rect.width),
         height: round(rect.height)
-      },
+      }
+    };
+  }
+
+  function toDescriptor(candidate, index) {
+    const { element, style, rect, selectionPriority } = candidate;
+    return {
+      id: `el-${index + 1}`,
+      tag: element.tagName.toLowerCase(),
+      role: element.getAttribute("role") || implicitRole(element),
+      selectionPriority,
+      label: labelFor(element),
+      selector: selectorFor(element),
+      rect,
       style: {
         display: style.display,
         position: style.position,

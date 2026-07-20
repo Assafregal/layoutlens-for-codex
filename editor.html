@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>LayoutLens Editor</title>
-    <link rel="stylesheet" href="editor.css">
+    <link rel="stylesheet" href="editor.css?v=0.2.7">
   </head>
   <body>
     <nav class="ribbon" aria-label="Editing controls">
@@ -34,24 +34,26 @@
         <button data-command="distribute-h" title="Distribute horizontally">⬌<span>Distribute H</span></button>
         <button data-command="distribute-v" title="Distribute vertically">⬍<span>Distribute V</span></button>
       </div>
-      <div class="ribbon-zoom">
+      <div class="ribbon-zoom" aria-label="Canvas zoom">
         <span id="zoom-label">100%</span>
-        <input id="zoom" type="range" min="25" max="150" value="100">
+        <input id="zoom" type="range" min="25" max="150" value="100" aria-label="Canvas zoom">
         <button id="fit-slide">Fit</button>
-      </div>
-      <div class="ribbon-tip">Hold S: box cursor · Release S: move cursor · Ctrl+click: multi-select</div>
-      <div class="title-actions">
-        <button class="secondary" id="download-zip">Download ZIP</button>
       </div>
     </nav>
 
-    <div class="edge-handle edge-top" aria-hidden="true"></div>
-    <div class="edge-handle edge-left" aria-hidden="true"></div>
-    <div class="edge-handle edge-right" aria-hidden="true"></div>
+    <button class="edge-handle edge-top" type="button" data-edge="top" aria-label="Show editing tools">Tools</button>
+    <button class="edge-handle edge-left" type="button" data-edge="left" aria-label="Show component list">Components</button>
+    <button class="edge-handle edge-right" type="button" data-edge="right" aria-label="Show component format controls">Format</button>
+
+    <div class="mode-hud" id="mode-hud" role="status" aria-live="polite">
+      <span class="mode-dot" aria-hidden="true"></span>
+      <strong id="mode-label">Move</strong>
+      <span id="mode-help">Hold S for box select</span>
+    </div>
     <div class="codex-actions">
       <section class="quick-guide" id="quick-guide" aria-labelledby="quick-guide-title" hidden>
         <h2 id="quick-guide-title">Quick guide</h2>
-        <p>Select an item, then drag it or use its handles. Your edits become visual instructions for Codex.</p>
+        <p>Select an item, then drag it or use its handles. Hover the labeled edge tabs for tools, components, and formatting.</p>
         <ul>
           <li><kbd>Ctrl + click</kbd><span>Add or remove an item</span></li>
           <li><kbd>Hold S + drag</kbd><span>Box select; right encloses, left touches</span></li>
@@ -145,6 +147,7 @@
           <p>It will save this visual request inside the selected project so Codex can read it directly:</p>
           <code>.codex/ui-requests/ui-request-[date]/</code>
           <p>The folder contains the before image, target image, structured changes, notes, and prompt. Nothing is uploaded by LayoutLens.</p>
+          <p><strong>LayoutLens will ask every time.</strong> It will not silently reuse a project selected for an earlier request.</p>
         </div>
         <div class="dialog-actions split-actions">
           <button class="secondary" id="workspace-zip">Download ZIP instead</button>
@@ -169,8 +172,9 @@
       </section>
     </div>
 
-    <script src="selection-geometry.js"></script>
-    <script src="zip.js"></script>
-    <script src="editor.js"></script>
+    <script src="selection-geometry.js?v=0.2.7"></script>
+    <script src="zip.js?v=0.2.7"></script>
+    <script src="workspace-export.js?v=0.2.7"></script>
+    <script src="editor.js?v=0.2.7"></script>
   </body>
 </html>

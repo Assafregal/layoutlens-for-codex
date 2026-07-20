@@ -1,10 +1,10 @@
 {
   "name": "layoutlens-codex-extension",
-  "version": "0.2.5",
+  "version": "0.2.7",
   "private": true,
   "description": "Dependency-free Chrome extension for visual Codex UI requests",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "check": "node --check background.js && node --check collector.js && node --check popup.js && node --check editor.js && node --check selection-geometry.js && node --check zip.js && node --test tests/*.test.cjs"
+    "check": "node --check background.js && node --check collector.js && node --check popup.js && node --check editor.js && node --check selection-geometry.js && node --check workspace-export.js && node --check zip.js && node --test tests/*.test.cjs"
   }
 }
