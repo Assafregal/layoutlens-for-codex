@@ -16,7 +16,8 @@ const state = {
   backgroundCache: new Map(),
   pixelContext: null,
   lastCycle: null,
-  toolMode: "move",
+  toolMode: "select",
+  previousToolMode: "select",
   controlPressed: false,
   search: ""
 };
@@ -27,10 +28,10 @@ const ui = Object.fromEntries([
   "fit-slide", "no-selection", "format-form", "field-label", "field-x", "field-y",
   "field-width", "field-height", "field-rotation", "field-note", "field-selector",
   "hide-selected", "toast", "empty-state", "export-dialog", "export-message",
-  "export-prompt", "close-dialog", "done-dialog", "copy-again", "export-codex",
+  "export-prompt", "close-dialog", "done-dialog", "copy-again", "export-codex", "export-codex-label",
   "annotation-arrows", "annotation-lines", "annotations", "selection-toolbar",
   "workspace-dialog", "close-workspace-dialog", "cancel-workspace", "choose-workspace", "workspace-zip",
-  "guide-toggle", "quick-guide", "mode-hud", "mode-label", "mode-help"
+  "guide-toggle", "quick-guide", "mode-hud", "mode-help", "mode-status"
 ].map((id) => [id, document.getElementById(id)]));
 
 init().catch((error) => {
@@ -71,6 +72,9 @@ async function init() {
       noteOpen: false,
       noteX: null,
       noteY: null,
+      noteTargetX: null,
+      noteTargetY: null,
+      noteTargetId: null,
       isClone: false,
       sourceId: element.id
     });
@@ -106,8 +110,13 @@ function bindEvents() {
   window.addEventListener("resize", () => state.scale < 1 && fitSlide());
   document.addEventListener("pointermove", onPointerMove);
   document.addEventListener("pointerup", onPointerUp);
+  document.addEventListener("pointercancel", cancelInteraction);
   document.addEventListener("pointerleave", hideEdgeOverlays);
   document.addEventListener("keydown", onKeyDown);
+  ui["mode-hud"].addEventListener("click", (event) => {
+    const button = event.target.closest("[data-tool-mode]");
+    if (button) setToolMode(button.dataset.toolMode);
+  });
   for (const handle of document.querySelectorAll(".edge-handle")) {
     const showPanel = () => showEdgeOverlay(handle.dataset.edge);
     handle.addEventListener("focus", showPanel);
@@ -115,7 +124,7 @@ function bindEvents() {
   }
   document.addEventListener("keyup", (event) => {
     if (event.key === "Control") state.controlPressed = false;
-    if (event.key.toLowerCase() === "s") setToolMode("move", false);
+    if (event.key.toLowerCase() === "s" && state.toolMode === "box") setToolMode(state.previousToolMode, false);
     if (event.key.toLowerCase() === "b") {
       document.body.classList.remove("show-before");
       renderMasks();
@@ -123,19 +132,22 @@ function bindEvents() {
   });
   window.addEventListener("blur", () => {
     state.controlPressed = false;
-    setToolMode("move", false);
+    cancelInteraction();
+    if (state.toolMode === "box") setToolMode(state.previousToolMode, false);
     document.body.classList.remove("show-before");
     if (state.session) renderMasks();
   });
   ui.slide.addEventListener("pointerdown", (event) => {
-    if (state.toolMode !== "box" || event.button !== 0 || event.target.closest("#selection-toolbar, .annotation-card")) return;
+    if (state.toolMode !== "box" || event.button !== 0 || event.target.closest("#selection-toolbar, .annotation-card, .annotation-pointer-handle")) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     startMarquee(event);
   }, true);
   ui.slide.addEventListener("pointerdown", (event) => {
     if (event.target === ui.slide || event.target === ui["base-canvas"] || event.target === ui.objects) {
-      startMarquee(event);
+      const intent = LayoutLensInteractionPolicy.pointerIntent(state.toolMode, "background");
+      if (intent === "box-select") startMarquee(event);
+      else if (intent === "clear") clearSelection();
     }
   });
   ui.layers.addEventListener("click", (event) => {
@@ -180,6 +192,7 @@ function bindEvents() {
     await navigator.clipboard.writeText(ui["export-prompt"].value);
     showToast("Prompt copied");
   });
+  setToolMode("select", false);
 }
 
 function bindFormatFields() {
@@ -196,7 +209,9 @@ function bindFormatFields() {
       if (!item) return;
       const value = Number(ui[id].value);
       if (!Number.isFinite(value)) return;
-      item[property] = property === "width" || property === "height" ? Math.max(8, value) : value;
+      if (property === "x") setItemPosition(item, value, item.y);
+      else if (property === "y") setItemPosition(item, item.x, value);
+      else item[property] = property === "width" || property === "height" ? Math.max(8, value) : value;
       commitHistory();
       render();
     });
@@ -262,8 +277,10 @@ function renderObjects() {
     element.style.backgroundPosition = `${-source.original.x * scaleX}px ${-source.original.y * scaleY}px`;
     element.style.backgroundRepeat = "no-repeat";
     element.classList.toggle("hidden", item.hidden);
+    element.classList.toggle("clone", item.isClone);
     element.classList.toggle("selected", state.primaryId === item.id);
     element.classList.toggle("secondary-selected", state.selection.has(item.id) && state.primaryId !== item.id);
+    element.classList.toggle("moving", state.interaction?.type === "move" && state.interaction.active && state.selection.has(item.id));
     element.querySelectorAll(".resize-handle,.rotation-stem,.rotate-handle").forEach((handle) => handle.remove());
     if (state.primaryId === item.id && !item.hidden && state.interaction?.type !== "marquee") addHandles(element);
   }
@@ -332,16 +349,30 @@ function renderAnnotations() {
   for (const item of state.items.values()) {
     if (item.hidden || (!item.noteOpen && !item.note)) continue;
     ensureNotePosition(item);
+    ensureNoteTarget(item);
 
-    const center = { x: item.x + item.width / 2, y: item.y + item.height / 2 };
+    const target = { x: item.noteTargetX, y: item.noteTargetY };
     const noteRect = { x: item.noteX, y: item.noteY, width: NOTE_WIDTH, height: NOTE_HEIGHT };
-    const start = pointOnRectToward(noteRect, center);
+    const start = pointOnRectToward(noteRect, target);
     const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
     line.setAttribute("x1", start.x);
     line.setAttribute("y1", start.y);
-    line.setAttribute("x2", center.x);
-    line.setAttribute("y2", center.y);
+    line.setAttribute("x2", target.x);
+    line.setAttribute("y2", target.y);
     ui["annotation-lines"].append(line);
+
+    const pointer = document.createElement("button");
+    pointer.type = "button";
+    pointer.className = "annotation-pointer-handle";
+    pointer.dataset.id = item.id;
+    pointer.style.left = `${target.x}px`;
+    pointer.style.top = `${target.y}px`;
+    const targetItem = state.items.get(item.noteTargetId);
+    pointer.title = targetItem
+      ? `Drag note pointer · currently targeting ${targetItem.label}`
+      : "Drag the arrow tip to the exact detail this note refers to";
+    pointer.setAttribute("aria-label", `Move note pointer for ${item.label}`);
+    pointer.addEventListener("pointerdown", (event) => startNoteTargetMove(event, item));
 
     const card = document.createElement("div");
     card.className = "annotation-card";
@@ -350,7 +381,7 @@ function renderAnnotations() {
     card.style.top = `${item.noteY}px`;
     const header = document.createElement("div");
     header.className = "annotation-header";
-    header.innerHTML = `<span>NOTE → ${escapeHtml(item.label)}</span><button class="annotation-remove" type="button" title="Remove note">×</button>`;
+    header.innerHTML = `<span>NOTE</span><button class="annotation-remove" type="button" title="Remove note">×</button>`;
     const textarea = document.createElement("textarea");
     textarea.placeholder = "Describe what Codex should change…";
     textarea.value = item.note || "";
@@ -362,11 +393,14 @@ function renderAnnotations() {
     header.querySelector(".annotation-remove").addEventListener("click", () => {
       item.note = "";
       item.noteOpen = false;
+      item.noteTargetX = null;
+      item.noteTargetY = null;
+      item.noteTargetId = null;
       commitHistory();
       render();
     });
     card.append(header, textarea);
-    ui.annotations.append(card);
+    ui.annotations.append(pointer, card);
   }
 }
 
@@ -380,9 +414,14 @@ function renderSelectionToolbar() {
   toolbar.hidden = false;
   if (state.selection.size > 1) toolbar.dataset.count = `${state.selection.size} selected`;
   else delete toolbar.dataset.count;
-  const estimatedWidth = 268;
-  const x = Math.max(4, Math.min(state.session.viewport.width - estimatedWidth - 4, item.x));
-  const y = item.y >= 42 ? item.y - 38 : Math.min(state.session.viewport.height - 34, item.y + item.height + 8);
+  const gap = 10;
+  const width = toolbar.offsetWidth || 286;
+  const height = toolbar.offsetHeight || 40;
+  const x = Math.max(6, Math.min(state.session.viewport.width - width - 6, item.x));
+  const below = item.y + item.height + gap;
+  const y = item.y >= height + gap + 6
+    ? item.y - height - gap
+    : Math.min(state.session.viewport.height - height - 6, below);
   toolbar.style.left = `${x}px`;
   toolbar.style.top = `${y}px`;
   const noteButton = toolbar.querySelector('[data-selection-command="note"]');
@@ -411,6 +450,13 @@ function ensureNotePosition(item) {
   item.noteY = Math.max(8, Math.min(state.session.viewport.height - NOTE_HEIGHT - 8, item.y));
 }
 
+function ensureNoteTarget(item) {
+  if (Number.isFinite(item.noteTargetX) && Number.isFinite(item.noteTargetY)) return;
+  item.noteTargetX = item.x + item.width / 2;
+  item.noteTargetY = item.y + item.height / 2;
+  item.noteTargetId = item.id;
+}
+
 function startNoteMove(event, item) {
   if (event.target.closest("button")) return;
   event.preventDefault();
@@ -421,6 +467,19 @@ function startNoteMove(event, item) {
     id: item.id,
     start: slidePoint(event),
     initial: { x: item.noteX, y: item.noteY },
+    changed: false
+  };
+}
+
+function startNoteTargetMove(event, item) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  ensureNoteTarget(item);
+  state.interaction = {
+    type: "note-target-move",
+    id: item.id,
+    initial: { x: item.noteTargetX, y: item.noteTargetY, targetId: item.noteTargetId },
     changed: false
   };
 }
@@ -467,17 +526,32 @@ function renderFormatPanel() {
 }
 
 function onObjectPointerDown(event) {
+  if (event.button !== 0) return;
   event.preventDefault();
   event.stopPropagation();
-  let id = event.currentTarget.dataset.id;
+  const id = event.currentTarget.dataset.id;
   const additive = isAdditiveSelection(event);
   const point = slidePoint(event);
-  if (!additive && !event.target.dataset.handle && !event.target.dataset.rotate && state.selection.size <= 1) {
-    id = cycleItemAtPoint(point, id);
+  const item = state.items.get(id);
+  const targetKind = event.target.dataset.handle ? "resize" : event.target.dataset.rotate ? "rotate" : "object";
+  const intent = LayoutLensInteractionPolicy.pointerIntent(state.toolMode, targetKind);
+
+  if (intent === "select") {
+    state.interaction = {
+      type: "pending-select",
+      fallbackId: id,
+      point,
+      startClient: { x: event.clientX, y: event.clientY },
+      pointerType: event.pointerType,
+      additive,
+      dragged: false,
+      changed: false
+    };
+    return;
   }
-  if (!state.selection.has(id)) {
-    selectItem(id, additive);
-  } else if (additive) {
+
+  if (!state.selection.has(id)) selectItem(id, additive);
+  else if (additive && intent === "move") {
     selectItem(id, true);
     return;
   } else {
@@ -485,8 +559,7 @@ function onObjectPointerDown(event) {
     render();
   }
 
-  const item = state.items.get(id);
-  if (event.target.dataset.handle) {
+  if (intent === "resize") {
     state.interaction = {
       type: "resize",
       id,
@@ -496,7 +569,7 @@ function onObjectPointerDown(event) {
       ratio: item.width / item.height,
       changed: false
     };
-  } else if (event.target.dataset.rotate) {
+  } else if (intent === "rotate") {
     const center = { x: item.x + item.width / 2, y: item.y + item.height / 2 };
     state.interaction = {
       type: "rotate",
@@ -506,13 +579,16 @@ function onObjectPointerDown(event) {
       initialRotation: item.rotation,
       changed: false
     };
-  } else {
+  } else if (intent === "move") {
     state.interaction = {
       type: "move",
       id,
       start: point,
+      startClient: { x: event.clientX, y: event.clientY },
+      pointerType: event.pointerType,
       initial: [...state.selection].map((selectedId) => [selectedId, geometry(state.items.get(selectedId))]),
       bounds: selectionBounds([...state.selection].map((selectedId) => geometry(state.items.get(selectedId)))),
+      active: false,
       changed: false
     };
   }
@@ -525,7 +601,21 @@ function onPointerMove(event) {
   event.preventDefault();
   const point = slidePoint(event);
   if (action.type === "marquee") {
+    if (!action.active) {
+      action.active = LayoutLensInteractionPolicy.hasCrossedDragThreshold(
+        action.startClient,
+        { x: event.clientX, y: event.clientY },
+        action.pointerType
+      );
+      if (!action.active) return;
+    }
     updateMarquee(action, point);
+  } else if (action.type === "pending-select") {
+    action.dragged = action.dragged || LayoutLensInteractionPolicy.hasCrossedDragThreshold(
+      action.startClient,
+      { x: event.clientX, y: event.clientY },
+      action.pointerType
+    );
   } else if (action.type === "note-move") {
     const item = state.items.get(action.id);
     const dx = point.x - action.start.x;
@@ -533,7 +623,22 @@ function onPointerMove(event) {
     item.noteX = Math.max(0, Math.min(state.session.viewport.width - NOTE_WIDTH, action.initial.x + dx));
     item.noteY = Math.max(0, Math.min(state.session.viewport.height - NOTE_HEIGHT, action.initial.y + dy));
     action.changed = Math.abs(dx) > .2 || Math.abs(dy) > .2;
+  } else if (action.type === "note-target-move") {
+    const item = state.items.get(action.id);
+    item.noteTargetX = Math.max(0, Math.min(state.session.viewport.width, point.x));
+    item.noteTargetY = Math.max(0, Math.min(state.session.viewport.height, point.y));
+    item.noteTargetId = smallestItemAtPoint(point)?.id || null;
+    action.changed = Math.abs(item.noteTargetX - action.initial.x) > .2 || Math.abs(item.noteTargetY - action.initial.y) > .2;
   } else if (action.type === "move") {
+    if (!action.active) {
+      action.active = LayoutLensInteractionPolicy.hasCrossedDragThreshold(
+        action.startClient,
+        { x: event.clientX, y: event.clientY },
+        action.pointerType
+      );
+      if (!action.active) return;
+      document.body.classList.add("dragging");
+    }
     let dx = point.x - action.start.x;
     let dy = point.y - action.start.y;
     const snapped = smartSnap({ ...action.bounds, x: action.bounds.x + dx, y: action.bounds.y + dy });
@@ -543,6 +648,10 @@ function onPointerMove(event) {
       const item = state.items.get(id);
       item.x = start.x + dx;
       item.y = start.y + dy;
+      if (Number.isFinite(start.noteTargetX) && Number.isFinite(start.noteTargetY)) {
+        item.noteTargetX = start.noteTargetX + dx;
+        item.noteTargetY = start.noteTargetY + dy;
+      }
     }
     action.changed = Math.abs(dx) > .2 || Math.abs(dy) > .2;
   } else if (action.type === "resize") {
@@ -564,17 +673,55 @@ function onPointerMove(event) {
 
 function onPointerUp() {
   if (!state.interaction) return;
+  if (state.interaction.type === "pending-select") {
+    const action = state.interaction;
+    let id = action.fallbackId;
+    if (!action.dragged && !action.additive && state.selection.size <= 1) id = cycleItemAtPoint(action.point, id);
+    state.interaction = null;
+    selectItem(id, action.additive);
+    return;
+  }
   if (state.interaction.type === "marquee") {
-    state.interaction.marquee.remove();
+    const action = state.interaction;
+    action.marquee.remove();
+    if (!action.active) {
+      state.selection = action.clearOnClick ? new Set() : new Set(action.originalSelection);
+      state.primaryId = [...state.selection].at(-1) || null;
+    }
     state.interaction = null;
     render();
     return;
   }
   removeGuides();
+  document.body.classList.remove("dragging");
   if (state.interaction.type === "move" && state.interaction.changed) state.lastCycle = null;
   if (state.interaction.changed) commitHistory();
   state.interaction = null;
   render();
+}
+
+function cancelInteraction() {
+  const action = state.interaction;
+  if (!action) return;
+  action.marquee?.remove();
+  if (action.type === "marquee") {
+    state.selection = new Set(action.originalSelection);
+    state.primaryId = [...state.selection].at(-1) || null;
+  } else if (action.type === "move" && action.active) {
+    for (const [id, start] of action.initial) Object.assign(state.items.get(id), start);
+  } else if (action.type === "resize") {
+    Object.assign(state.items.get(action.id), action.initial);
+  } else if (action.type === "rotate") {
+    state.items.get(action.id).rotation = action.initialRotation;
+  } else if (action.type === "note-move") {
+    Object.assign(state.items.get(action.id), { noteX: action.initial.x, noteY: action.initial.y });
+  } else if (action.type === "note-target-move") {
+    Object.assign(state.items.get(action.id), { noteTargetX: action.initial.x, noteTargetY: action.initial.y, noteTargetId: action.initial.targetId });
+  }
+  state.interaction = null;
+  document.body.classList.remove("dragging");
+  removeGuides();
+  if (state.session) render();
 }
 
 function resizeItem(item, action, point, keepRatio) {
@@ -606,7 +753,7 @@ function resizeItem(item, action, point, keepRatio) {
 
 function smartSnap(rect) {
   removeGuides();
-  const threshold = 6;
+  const threshold = 6 / state.scale;
   const slide = state.session.viewport;
   const movingItems = selectedItems();
   const stationary = [...state.items.values()].filter((item) => !item.hidden && !state.selection.has(item.id) &&
@@ -681,7 +828,13 @@ function onKeyDown(event) {
   if (event.key === "Control") state.controlPressed = true;
   if (!editingText && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === "s") {
     event.preventDefault();
+    if (state.toolMode !== "box") state.previousToolMode = state.toolMode;
     setToolMode("box", !event.repeat);
+    return;
+  }
+  if (!editingText && !event.ctrlKey && !event.metaKey && !event.altKey && ["v", "m"].includes(event.key.toLowerCase())) {
+    event.preventDefault();
+    setToolMode(event.key.toLowerCase() === "m" ? "move" : "select");
     return;
   }
   if (event.key === "Escape" && !ui["workspace-dialog"].hidden) {
@@ -693,7 +846,8 @@ function onKeyDown(event) {
   if (!editingText && event.key === "Escape") {
     event.preventDefault();
     closeQuickGuide();
-    setToolMode("move", false);
+    cancelInteraction();
+    setToolMode("select", false);
     return;
   }
   if (!editingText && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === "b") {
@@ -723,8 +877,11 @@ function onKeyDown(event) {
     const multiplier = event.shiftKey ? 10 : 1;
     for (const id of state.selection) {
       const item = state.items.get(id);
-      item.x += deltas[event.key][0] * multiplier;
-      item.y += deltas[event.key][1] * multiplier;
+      setItemPosition(
+        item,
+        item.x + deltas[event.key][0] * multiplier,
+        item.y + deltas[event.key][1] * multiplier
+      );
     }
     commitHistory();
     render();
@@ -763,7 +920,7 @@ function runCommand(command) {
       if (item.isClone) {
         state.items.delete(id);
         state.selection.delete(id);
-      } else Object.assign(item, { ...item.original, rotation: 0, hidden: false, note: "", noteOpen: false, noteX: null, noteY: null });
+      } else Object.assign(item, { ...item.original, rotation: 0, hidden: false, note: "", noteOpen: false, noteX: null, noteY: null, noteTargetX: null, noteTargetY: null, noteTargetId: null });
     }
     state.primaryId = [...state.selection].at(-1) || null;
   } else if (command.startsWith("align-")) {
@@ -791,7 +948,10 @@ function duplicateSelection() {
       isClone: true,
       sourceId: source.sourceId || source.id,
       noteX: Number.isFinite(source.noteX) ? source.noteX + 16 : null,
-      noteY: Number.isFinite(source.noteY) ? source.noteY + 16 : null
+      noteY: Number.isFinite(source.noteY) ? source.noteY + 16 : null,
+      noteTargetX: Number.isFinite(source.noteTargetX) ? source.noteTargetX + 16 : null,
+      noteTargetY: Number.isFinite(source.noteTargetY) ? source.noteTargetY + 16 : null,
+      noteTargetId: source.noteTargetId === source.id ? cloneId : source.noteTargetId
     };
     state.items.set(cloneId, clone);
     clones.push(cloneId);
@@ -800,6 +960,7 @@ function duplicateSelection() {
   state.primaryId = clones.at(-1) || null;
   commitHistory();
   render();
+  showToast(`${clones.length} ${clones.length === 1 ? "component" : "components"} duplicated`);
 }
 
 function alignSelection(kind) {
@@ -807,12 +968,15 @@ function alignSelection(kind) {
   if (items.length < 2) return showToast("Select at least two components");
   const anchor = primaryItem() || items[0];
   for (const item of items) {
-    if (kind === "left") item.x = anchor.x;
-    if (kind === "center") item.x = anchor.x + anchor.width / 2 - item.width / 2;
-    if (kind === "right") item.x = anchor.x + anchor.width - item.width;
-    if (kind === "top") item.y = anchor.y;
-    if (kind === "middle") item.y = anchor.y + anchor.height / 2 - item.height / 2;
-    if (kind === "bottom") item.y = anchor.y + anchor.height - item.height;
+    let x = item.x;
+    let y = item.y;
+    if (kind === "left") x = anchor.x;
+    if (kind === "center") x = anchor.x + anchor.width / 2 - item.width / 2;
+    if (kind === "right") x = anchor.x + anchor.width - item.width;
+    if (kind === "top") y = anchor.y;
+    if (kind === "middle") y = anchor.y + anchor.height / 2 - item.height / 2;
+    if (kind === "bottom") y = anchor.y + anchor.height - item.height;
+    setItemPosition(item, x, y);
   }
 }
 
@@ -828,8 +992,8 @@ function distributeSelection(direction) {
   const gap = (span - occupied) / (items.length - 1);
   let cursor = horizontal ? first.x : first.y;
   for (const item of items) {
-    if (horizontal) { item.x = cursor; cursor += item.width + gap; }
-    else { item.y = cursor; cursor += item.height + gap; }
+    if (horizontal) { setItemPosition(item, cursor, item.y); cursor += item.width + gap; }
+    else { setItemPosition(item, item.x, cursor); cursor += item.height + gap; }
   }
 }
 
@@ -855,6 +1019,12 @@ function cycleItemAtPoint(point, fallbackId) {
   if (repeated) index = (previous.index + 1) % candidates.length;
   state.lastCycle = { x: point.x, y: point.y, time: performance.now(), signature, index };
   return candidates[index].id;
+}
+
+function smallestItemAtPoint(point) {
+  return [...state.items.values()]
+    .filter((item) => !item.hidden && point.x >= item.x && point.x <= item.x + item.width && point.y >= item.y && point.y <= item.y + item.height)
+    .sort((a, b) => (a.width * a.height) - (b.width * b.height))[0] || null;
 }
 
 function selectParent() {
@@ -883,10 +1053,8 @@ function startMarquee(event) {
   if (event.button !== 0) return;
   event.preventDefault();
   const additive = isAdditiveSelection(event);
-  if (!additive) {
-    state.selection.clear();
-    state.primaryId = null;
-  }
+  const originalSelection = new Set(state.selection);
+  const baseSelection = additive ? new Set(state.selection) : new Set();
   const marquee = document.createElement("div");
   marquee.className = "selection-marquee enclosed";
   ui.slide.append(marquee);
@@ -894,11 +1062,16 @@ function startMarquee(event) {
   state.interaction = {
     type: "marquee",
     start,
-    baseSelection: new Set(state.selection),
+    startClient: { x: event.clientX, y: event.clientY },
+    pointerType: event.pointerType,
+    baseSelection,
+    originalSelection,
+    clearOnClick: state.toolMode === "select" &&
+      (event.target === ui.slide || event.target === ui["base-canvas"] || event.target === ui.objects),
     marquee,
+    active: false,
     changed: false
   };
-  updateMarquee(state.interaction, start);
 }
 
 function updateMarquee(action, point) {
@@ -937,15 +1110,33 @@ function isAdditiveSelection(event) {
 }
 
 function setToolMode(mode, showFeedback = true) {
-  const changed = state.toolMode !== (mode === "box" ? "box" : "move");
-  state.toolMode = mode === "box" ? "box" : "move";
+  const nextMode = LayoutLensInteractionPolicy.normalizeToolMode(mode);
+  const changed = state.toolMode !== nextMode;
+  if (nextMode !== "box") state.previousToolMode = nextMode;
+  state.toolMode = nextMode;
   const boxMode = state.toolMode === "box";
+  const selectMode = state.toolMode === "select";
+  const moveMode = state.toolMode === "move";
   ui.slide.classList.toggle("box-select-mode", boxMode);
+  ui.slide.classList.toggle("select-tool-mode", selectMode);
+  ui.slide.classList.toggle("move-tool-mode", moveMode);
   document.body.classList.toggle("box-mode", boxMode);
-  ui["mode-label"].textContent = boxMode ? "Box select" : "Move";
-  ui["mode-help"].textContent = boxMode ? "Drag → encloses · ← touches" : "Hold S for box select";
-  if (changed && showFeedback) ui["mode-hud"].classList.add("mode-changed");
-  if (!boxMode) ui["mode-hud"].classList.remove("mode-changed");
+  document.body.classList.toggle("select-mode", selectMode);
+  document.body.classList.toggle("move-mode", moveMode);
+  for (const button of ui["mode-hud"].querySelectorAll("[data-tool-mode]")) {
+    button.setAttribute("aria-pressed", String(!boxMode && button.dataset.toolMode === state.toolMode));
+  }
+  const label = boxMode ? "Box select" : selectMode ? "Select" : "Move";
+  ui["mode-help"].textContent = boxMode
+    ? "Drag right to enclose · drag left to touch"
+    : selectMode
+      ? "Click to select · drag empty space for a selection box"
+      : "Drag components to move · starts after 5 px";
+  ui["mode-status"].textContent = `${label} tool active`;
+  if (changed && showFeedback) {
+    ui["mode-hud"].classList.remove("mode-changed");
+    requestAnimationFrame(() => ui["mode-hud"].classList.add("mode-changed"));
+  }
 }
 
 function updateEdgeOverlays(event) {
@@ -1019,7 +1210,8 @@ function closeWorkspaceDialog() {
 
 async function exportToCodex(mode = "folder") {
   ui["export-codex"].disabled = true;
-  ui["export-codex"].textContent = "Preparing…";
+  ui["export-codex"].setAttribute("aria-busy", "true");
+  ui["export-codex-label"].textContent = "Preparing…";
   try {
     const requestName = makeRequestName();
     if (mode === "zip") {
@@ -1034,11 +1226,11 @@ async function exportToCodex(mode = "folder") {
     try {
       const root = await getWorkspaceDirectory();
       if (root) {
-        const savedPath = `.codex/ui-requests/${requestName}/`;
-        const artifacts = await buildArtifacts(savedPath, root.name);
+        const location = LayoutLensWorkspaceExport.requestLocation(root, requestName);
+        const artifacts = await buildArtifacts(location);
         const saved = await LayoutLensWorkspaceExport.writeArtifacts(root, requestName, artifacts);
         await navigator.clipboard.writeText(artifacts.prompt);
-        showExportDialog(`Saved and verified ${saved.fileCount} files in the selected project “${saved.projectName}” at ${savedPath}. The prompt was copied; paste it into Codex and press Enter.`, artifacts.prompt);
+        showExportDialog(`Saved and verified ${saved.fileCount} files in the selected folder “${saved.projectName}”. The request path inside it is ${saved.relativePath}. The prompt was copied; paste it into Codex and press Enter.`, artifacts.prompt);
         return;
       }
     } catch (error) {
@@ -1057,17 +1249,18 @@ async function exportToCodex(mode = "folder") {
     showToast(error.message || "Export failed");
   } finally {
     ui["export-codex"].disabled = false;
-    ui["export-codex"].textContent = "Send to Codex";
+    ui["export-codex"].removeAttribute("aria-busy");
+    ui["export-codex-label"].textContent = "Export to Codex";
   }
 }
 
-async function buildArtifacts(path, projectName = null) {
+async function buildArtifacts(location = null) {
   const targetBlob = await renderTargetBlob();
   const hasNotes = [...state.items.values()].some((item) => !item.hidden && item.note?.trim());
   const annotatedBlob = hasNotes ? await renderTargetBlob(true) : null;
   const beforeBlob = await dataUrlToBlob(state.session.screenshot);
   const changes = changeManifest();
-  const prompt = buildPrompt(path, projectName);
+  const prompt = buildPrompt(location);
   const encoder = new TextEncoder();
   const files = [
       { name: "before.png", data: new Uint8Array(await beforeBlob.arrayBuffer()) },
@@ -1080,36 +1273,17 @@ async function buildArtifacts(path, projectName = null) {
 }
 
 function changeManifest() {
-  const changes = [...state.items.values()].filter(isModified).map((item) => ({
-    id: item.id,
-    selector: item.selector,
-    label: item.label,
-    role: item.role,
-    action: item.isClone ? "duplicate" : item.hidden ? "hide" : needsOriginMask(item) ? "move-resize" : "annotate",
-    before: item.isClone ? null : roundedRect(item.original),
-    after: item.hidden ? null : roundedRect(item),
-    rotation: Math.round(item.rotation * 10) / 10,
-    note: item.note || null,
-    noteBox: item.note ? { x: Math.round(item.noteX), y: Math.round(item.noteY), pointsTo: item.id } : null,
-    sourceId: item.isClone ? item.sourceId : undefined
-  }));
-  return {
-    schemaVersion: 1,
-    source: { title: state.session.title, url: state.session.url, capturedAt: state.session.capturedAt },
-    viewport: state.session.viewport,
-    guidance: "Coordinates communicate visual intent. Implement with the app's existing responsive layout system; do not blindly use fixed positioning.",
-    changes
-  };
+  return LayoutLensRequestManifest.build([...state.items.values()], state.session);
 }
 
-function buildPrompt(path, projectName = null) {
-  const location = path
-    ? `The UI request is in \`${path}\` inside the selected project folder${projectName ? ` \`${projectName}\`` : ""}.`
+function buildPrompt(selectedLocation = null) {
+  const location = selectedLocation
+    ? `The selected project folder is \`${selectedLocation.projectName}\`.\nThe UI request path relative to that selected folder is \`${selectedLocation.relativePath}\`. Resolve this path from the selected project root; do not prepend the folder name again.`
     : "The attached ZIP contains a UI request with before.png, target.png, changes.json, and prompt.md.";
   const annotationGuidance = [...state.items.values()].some((item) => item.note?.trim())
-    ? "\n- Use `annotated.png` to read the arrow-linked design notes. Its note boxes and arrows are instructions, not UI to implement."
+    ? "\n- Written notes in `changes.json` are authoritative for note-only changes. Use `annotated.png` to see each note's free-form arrow target. Note boxes and arrows are instructions, not UI to implement."
     : "";
-  return `Implement the UI changes in this visual request.\n\n${location}\n\n- Use \`target.png\` as the intended visual result and \`before.png\` as the original state.\n- Use \`changes.json\` for element identity, DOM selector hints, notes, and geometric intent.${annotationGuidance}\n- Inspect the existing implementation before editing. Do not translate the recorded coordinates into brittle absolute positioning. Reproduce the design using the application's existing components and responsive layout system.\n- Preserve behavior and UI that were not explicitly changed.\n- Treat any screenshot compositing artifacts as non-design details.\n- Run the app and verify the edited viewport against \`target.png\` after implementation.\n\nSource page: ${state.session.url}`;
+  return `Implement the UI changes in this visual request.\n\n${location}\n\nAuthority order:\n1. \`changes.json\` is the authoritative record of every requested change, element identity, selector hint, note, and geometric intent.\n2. Written annotations are authoritative for note-only changes, even if the requested result is not visibly rendered in \`target.png\`.\n3. \`target.png\` previews direct visual and geometric edits and may not show note-only instructions.\n4. \`before.png\` is the original state.${annotationGuidance}\n\n- Prefer the role, accessible name, and container context in \`selectorHints.preferred\` over fragile positional CSS selectors. Check \`selectorMatchCount\` and use the recorded fallbacks when necessary.\n- Inspect the existing implementation before editing. Do not translate the recorded coordinates into brittle absolute positioning. Reproduce the design using the application's existing components and responsive layout system.\n- Preserve behavior and UI that were not explicitly changed.\n- Treat any screenshot compositing artifacts as non-design details.\n- Run the app and verify the edited viewport against \`target.png\` and all authoritative notes after implementation.\n\nSource page: ${state.session.url}`;
 }
 
 async function renderTargetBlob(withAnnotations = false) {
@@ -1166,10 +1340,11 @@ function drawCanvasAnnotations(context, ratioX, ratioY) {
   for (const item of state.items.values()) {
     if (item.hidden || !item.note?.trim()) continue;
     ensureNotePosition(item);
-    const center = { x: item.x + item.width / 2, y: item.y + item.height / 2 };
+    ensureNoteTarget(item);
+    const target = { x: item.noteTargetX, y: item.noteTargetY };
     const noteRect = { x: item.noteX, y: item.noteY, width: NOTE_WIDTH, height: NOTE_HEIGHT };
-    const start = pointOnRectToward(noteRect, center);
-    drawArrow(context, start, center);
+    const start = pointOnRectToward(noteRect, target);
+    drawArrow(context, start, target);
 
     context.fillStyle = "rgba(255,248,214,.97)";
     context.strokeStyle = "#a92e79";
@@ -1184,7 +1359,7 @@ function drawCanvasAnnotations(context, ratioX, ratioY) {
     context.stroke();
     context.fillStyle = "#8e2768";
     context.font = "bold 10px Arial, sans-serif";
-    context.fillText(`NOTE → ${item.label}`.slice(0, 32), noteRect.x + 9, noteRect.y + 17);
+    context.fillText("NOTE", noteRect.x + 9, noteRect.y + 17);
     context.fillStyle = "#3d3020";
     context.font = "12px Arial, sans-serif";
     drawWrappedText(context, item.note.trim(), noteRect.x + 9, noteRect.y + 43, noteRect.width - 18, 15, 3);
@@ -1383,7 +1558,26 @@ function sampledBackground(rect) {
 function sourceItem(item) { return state.items.get(item.sourceId) || item; }
 function selectedItems() { return [...state.selection].map((id) => state.items.get(id)).filter(Boolean); }
 function primaryItem() { return state.items.get(state.primaryId) || null; }
-function geometry(item) { return { x: item.x, y: item.y, width: item.width, height: item.height }; }
+function setItemPosition(item, x, y) {
+  const dx = x - item.x;
+  const dy = y - item.y;
+  item.x = x;
+  item.y = y;
+  if (Number.isFinite(item.noteTargetX) && Number.isFinite(item.noteTargetY)) {
+    item.noteTargetX += dx;
+    item.noteTargetY += dy;
+  }
+}
+function geometry(item) {
+  return {
+    x: item.x,
+    y: item.y,
+    width: item.width,
+    height: item.height,
+    noteTargetX: item.noteTargetX,
+    noteTargetY: item.noteTargetY
+  };
+}
 function selectionBounds(rects) {
   const left = Math.min(...rects.map((rect) => rect.x));
   const top = Math.min(...rects.map((rect) => rect.y));

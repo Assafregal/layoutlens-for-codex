@@ -2,6 +2,10 @@
 
 LayoutLens is a dependency-free Chrome extension that turns visual UI edits into an implementation-ready request for Codex.
 
+## Watch the demo
+
+[LayoutLens — Turn Any App Screen into an Editable UI for Codex](https://www.youtube.com/watch?v=UQ_lXqltdDI)
+
 It captures the current browser viewport, discovers meaningful components from the live DOM, lets you rearrange them with PowerPoint-style controls, and exports:
 
 - `before.png` — the original viewport
@@ -14,7 +18,7 @@ It captures the current browser viewport, discovers meaningful components from t
 1. Open `chrome://extensions`.
 2. Turn on **Developer mode**.
 3. Click **Load unpacked**.
-4. Choose this `UI TOOL` folder.
+4. Choose the cloned `layoutlens-for-codex` repository folder.
 5. Pin **LayoutLens for Codex** to the Chrome toolbar.
 
 No build or package installation is required.
@@ -67,7 +71,7 @@ Move operations snap to the viewport, nearby component edges and centers, and eq
 
 ## Current scope
 
-The DOM-aware collector works best with ordinary HTML, React, Vue, and similar web applications. It intentionally limits the component list to the 100 strongest visible candidates so nested implementation details do not overwhelm the editor.
+The DOM-aware collector works best with ordinary HTML, React, Vue, and similar web applications. It prioritizes the 180 strongest visible components—including compact styled controls—so useful child elements remain movable without overwhelming the editor.
 
 The first version does not inspect elements inside cross-origin iframes, canvas drawings, video pixels, browser-internal pages, or WebGL scenes. Those views still appear in the screenshot, but their internal pieces are not independently movable.
 

@@ -15,6 +15,9 @@ coverage/
 # Separately versioned website
 website/
 
+# Local video-production workspace (published separately on YouTube)
+videos/
+
 # Operating-system files
 .DS_Store
 Thumbs.db

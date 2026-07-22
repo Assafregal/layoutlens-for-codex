@@ -1,4 +1,13 @@
 (function exposeWorkspaceExport(root) {
+  function requestLocation(projectRoot, requestName) {
+    const projectName = String(projectRoot?.name || "project").trim() || "project";
+    const relativePath = `.codex/ui-requests/${requestName}/`;
+    return {
+      projectName,
+      relativePath
+    };
+  }
+
   async function writeArtifacts(projectRoot, requestName, artifacts) {
     const codex = await projectRoot.getDirectoryHandle(".codex", { create: true });
     const requests = await codex.getDirectoryHandle("ui-requests", { create: true });
@@ -16,10 +25,10 @@
         throw new Error(`Could not verify ${expected.name} in the selected project. The prompt was not copied.`);
       }
     }
-    return { projectName: projectRoot.name || "project", fileCount: artifacts.files.length };
+    return { ...requestLocation(projectRoot, requestName), fileCount: artifacts.files.length };
   }
 
-  const api = { writeArtifacts };
+  const api = { requestLocation, writeArtifacts };
   root.LayoutLensWorkspaceExport = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

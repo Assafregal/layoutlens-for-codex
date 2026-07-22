@@ -11,7 +11,9 @@ test("manifest references files that exist", () => {
     manifest.background.service_worker,
     manifest.action.default_popup,
     "collector.js",
-    "editor.html"
+    "editor.html",
+    "interaction-policy.js",
+    "request-manifest.js"
   ];
   for (const file of referenced) {
     assert.equal(fs.existsSync(path.join(root, file)), true, `${file} should exist`);
@@ -69,9 +71,19 @@ test("smart minimal editor features are wired into the visual workspace", () => 
   assert.doesNotMatch(editor, /addEventListener\("keyup",\s*onKeyUp\)/);
   assert.match(editor, /addEventListener\("keyup",\s*\(event\)\s*=>/);
   assert.match(editor, /function setToolMode/);
+  assert.match(editor, /type: "pending-select"/);
+  assert.match(editor, /hasCrossedDragThreshold/);
+  assert.match(editor, /pointerIntent\(state\.toolMode/);
+  assert.match(editor, /const threshold = 6 \/ state\.scale/);
+  assert.match(html, /data-tool-mode="select"/);
+  assert.match(html, /data-tool-mode="move"/);
+  assert.match(html, /interaction-policy\.js/);
+  assert.match(html, /request-manifest\.js/);
+  assert.match(styles, /\.slide\.select-tool-mode/);
+  assert.match(styles, /\.slide\.move-tool-mode/);
   assert.match(editor, /state\.controlPressed/);
   assert.match(html, /id="base-canvas"/);
-  assert.match(editor, /event\.key\.toLowerCase\(\) === "s"\) setToolMode\("move", false\)/);
+  assert.match(editor, /event\.key\.toLowerCase\(\) === "s" && state\.toolMode === "box"\) setToolMode\(state\.previousToolMode, false\)/);
   assert.match(editor, /function renderBaseCanvas/);
   assert.match(html, /class="mode-hud"/);
   assert.match(html, /data-edge="top"/);
@@ -92,6 +104,39 @@ test("collector preserves interactive controls before applying its candidate lim
   assert.match(collector, /candidates\.map\(analyzeCandidate\)/);
   assert.match(collector, /\.slice\(0, 180\)[\s\S]{0,180}toDescriptor/);
   assert.doesNotMatch(collector, /candidates\.map\(toDescriptor\)/);
+  assert.match(collector, /strategy: "role-and-accessible-name"/);
+  assert.match(collector, /selectorMatchCount/);
+  assert.match(collector, /fallbackSelectors/);
+  assert.match(collector, /containerContext/);
+  assert.match(collector, /function accessibleNameFor/);
+  assert.match(collector, /querySelectorAll\("span, svg"\).*filter\(isCompactVisualControl\)/);
+  assert.match(collector, /function isCompactVisualControl/);
+  assert.match(collector, /const minimumWidth = compact \? 8 : 24/);
+  assert.match(collector, /if \(isInteractiveControl\(element, style\)\) return 4/);
+});
+
+test("annotations have draggable free-form pointer targets", () => {
+  const editor = fs.readFileSync(path.join(root, "editor.js"), "utf8");
+  const styles = fs.readFileSync(path.join(root, "editor.css"), "utf8");
+  const manifest = fs.readFileSync(path.join(root, "request-manifest.js"), "utf8");
+  assert.match(editor, /className = "annotation-pointer-handle"/);
+  assert.match(editor, /function startNoteTargetMove/);
+  assert.match(editor, /type: "note-target-move"/);
+  assert.match(editor, /ensureNoteTarget\(item\)/);
+  assert.match(styles, /\.annotation-pointer-handle\s*\{/);
+  assert.match(manifest, /mode: "freeform"/);
+  assert.match(editor, /header\.innerHTML = `<span>NOTE<\/span>/);
+  assert.doesNotMatch(editor, /NOTE → \$\{escapeHtml\(item\.label\)\}/);
+});
+
+test("export prompt declares changes.json authority and note-only precedence", () => {
+  const editor = fs.readFileSync(path.join(root, "editor.js"), "utf8");
+  const manifest = fs.readFileSync(path.join(root, "request-manifest.js"), "utf8");
+  assert.match(editor, /changes\.json.*is the authoritative record/);
+  assert.match(editor, /Written annotations are authoritative for note-only changes/);
+  assert.match(editor, /target\.png.*previews direct visual and geometric edits/);
+  assert.match(manifest, /primary: "changes\.json"/);
+  assert.match(manifest, /schemaVersion: 2/);
 });
 
 test("Send to Codex explains project-folder access before opening Explorer", () => {
@@ -100,17 +145,24 @@ test("Send to Codex explains project-folder access before opening Explorer", () 
   const styles = fs.readFileSync(path.join(root, "editor.css"), "utf8");
   assert.match(html, /id="workspace-dialog"/);
   assert.match(html, /Choose the project Codex should edit/);
-  assert.match(html, /\.codex\/ui-requests\/ui-request-\[date\]\//);
+  assert.match(html, /<code>\.codex\/ui-requests\/ui-request-\[date\]\/<\/code>/);
   assert.match(html, /Nothing is uploaded by LayoutLens/);
   assert.match(editor, /addEventListener\("click", openWorkspaceDialog\)/);
   assert.match(editor, /error\?\.name === "AbortError"/);
   assert.match(html, /will ask every time/i);
   assert.match(editor, /startIn: previous \|\| "documents"/);
   assert.doesNotMatch(editor, /queryPermission\(options\)/);
+  assert.match(html, /id="export-codex-label">Export to Codex/);
+  assert.match(editor, /ui\["export-codex-label"\]\.textContent = "Preparing…"/);
+  assert.match(editor, /ui\["export-codex-label"\]\.textContent = "Export to Codex"/);
+  assert.doesNotMatch(editor, /ui\["export-codex"\]\.textContent/);
   const workspaceExport = fs.readFileSync(path.join(root, "workspace-export.js"), "utf8");
+  assert.doesNotMatch(workspaceExport, /displayPath/);
   assert.match(workspaceExport, /writtenFile\.size !== expected\.data\.byteLength/);
   assert.match(editor, /Saved and verified/);
-  assert.match(editor, /inside the selected project folder/);
+  assert.match(editor, /The request path inside it is/);
+  assert.match(editor, /The selected project folder is/);
+  assert.match(editor, /do not prepend the folder name again/);
   assert.ok(html.indexOf('id="export-codex"') > html.indexOf("</nav>"), "Export to Codex should sit outside the top ribbon");
   assert.match(styles, /\.codex-actions\s*\{[^}]*position:\s*fixed/);
   assert.match(styles, /\.codex-export\s*\{[^}]*background:\s*#0b0b0b;[^}]*color:\s*#fff/);
@@ -118,4 +170,26 @@ test("Send to Codex explains project-folder access before opening Explorer", () 
   assert.match(html, /id="quick-guide"[^>]*hidden/);
   assert.match(editor, /function toggleQuickGuide/);
   assert.match(editor, /function closeQuickGuide/);
+});
+
+test("every visible editing button is connected to a supported command or action", () => {
+  const html = fs.readFileSync(path.join(root, "editor.html"), "utf8");
+  const editor = fs.readFileSync(path.join(root, "editor.js"), "utf8");
+  const commands = [...html.matchAll(/data-command="([^"]+)"/g)].map((match) => match[1]);
+  const selectionCommands = [...html.matchAll(/data-selection-command="([^"]+)"/g)].map((match) => match[1]);
+
+  assert.deepEqual(commands, [
+    "undo", "redo", "duplicate", "hide", "reset",
+    "align-left", "align-center", "align-right", "align-top", "align-middle", "align-bottom",
+    "distribute-h", "distribute-v"
+  ]);
+  assert.deepEqual(selectionCommands, ["hide", "duplicate", "reset", "note", "parent"]);
+  assert.match(editor, /if \(command === "undo" \|\| command === "redo"\)/);
+  assert.match(editor, /if \(command === "duplicate"\) return duplicateSelection\(\)/);
+  assert.match(editor, /if \(command === "hide"\)/);
+  assert.match(editor, /else if \(command === "reset"\)/);
+  assert.match(editor, /else if \(command\.startsWith\("align-"\)\)/);
+  assert.match(editor, /command === "distribute-h" \|\| command === "distribute-v"/);
+  assert.match(editor, /if \(command === "note"\) addNoteToSelection\(\)/);
+  assert.match(editor, /else if \(command === "parent"\) selectParent\(\)/);
 });

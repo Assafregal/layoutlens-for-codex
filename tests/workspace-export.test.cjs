@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { writeArtifacts } = require("../workspace-export.js");
+const { requestLocation, writeArtifacts } = require("../workspace-export.js");
 
 class FakeFileHandle {
   constructor(name) {
@@ -54,8 +54,19 @@ test("workspace export writes and verifies every request artifact", async () => 
   const result = await writeArtifacts(root, "ui-request-e2e", artifacts);
   const requestFolder = root.directories.get(".codex").directories.get("ui-requests").directories.get("ui-request-e2e");
 
-  assert.deepEqual(result, { projectName: "e2e-project", fileCount: 4 });
+  assert.deepEqual(result, {
+    projectName: "e2e-project",
+    relativePath: ".codex/ui-requests/ui-request-e2e/",
+    fileCount: 4
+  });
   for (const expected of artifacts.files) {
     assert.deepEqual([...requestFolder.files.get(expected.name).bytes], [...expected.data]);
   }
+});
+
+test("request location starts with the folder selected by the user", () => {
+  assert.deepEqual(requestLocation({ name: "PET_Manager" }, "ui-request-2026-07-21"), {
+    projectName: "PET_Manager",
+    relativePath: ".codex/ui-requests/ui-request-2026-07-21/"
+  });
 });
