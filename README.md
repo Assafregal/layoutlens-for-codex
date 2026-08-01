@@ -31,31 +31,37 @@ No build or package installation is required.
 4. Move, resize, rotate, duplicate, hide, align, distribute, or annotate them.
 5. Click the always-visible black **Export to Codex** button in the bottom-right corner.
    The nearby **i** button opens a short guide with the editor’s mouse controls and keyboard shortcuts.
-6. LayoutLens explains why it needs a project folder and what it will save. Choose **Choose project folder** or **Download ZIP instead**.
-7. In Explorer, choose the root folder of the repository you want Codex to edit—the folder containing source files such as `package.json`, `src`, or `.git`.
-8. LayoutLens saves the request under `.codex/ui-requests/…` and copies its prompt.
-9. Return to Codex, press **Ctrl+V**, and press **Enter**.
+6. The first time you export, create or select `LayoutLens Requests` inside your Documents folder. Chrome remembers that folder handle for later exports when permission remains available.
+7. LayoutLens saves each request under `Documents/LayoutLens Requests/ui-request-[date]/` and copies a prompt that tells Codex how to resolve the operating system's Documents location directly.
+8. Open the project you want to edit in Codex, press **Ctrl+V**, and press **Enter**.
 
-If Chrome cannot write to the chosen repository, LayoutLens downloads the same request as a ZIP and copies a prompt asking Codex to inspect the attached ZIP.
+If Chrome cannot write to `LayoutLens Requests`, LayoutLens downloads the same request as a ZIP and copies a prompt asking Codex to inspect the attached ZIP.
 
 ## Familiar editing controls
 
 | Action | Control |
 | --- | --- |
+| Smart select or move | A (default); click to select, drag an already-selected component to move |
+| Select-only override | V |
+| Move-only override | M |
 | Add/remove from selection | Ctrl+click or Shift+click |
 | Temporarily use Box Select cursor | Hold S |
-| Return to Move cursor | Release S |
+| Return to the previous tool | Release S |
 | Select fully enclosed components | Drag empty space left-to-right (blue) |
 | Select every touched component | Drag empty space right-to-left (green) |
-| Cycle nested components | Click the same point repeatedly |
+| Cycle overlapping components | Double-click the same point repeatedly |
+| Cycle nested components | Alt+click the same point repeatedly |
 | Move | Drag |
 | Resize | Drag a white selection handle |
+| Resize multiple selected items | Ctrl/Shift-select them, then drag any selected item’s handle |
 | Keep aspect ratio | Shift+resize |
 | Rotate | Drag the circular handle above the selection |
 | Snap rotation | Shift+rotate |
 | Nudge | Arrow keys |
 | Nudge by 10 px | Shift+Arrow |
 | Duplicate | Ctrl+D |
+| Copy and paste a note | Click its header, Ctrl+C, click the canvas, Ctrl+V |
+| Add another arrow to a note | Ctrl-drag an existing arrow tip |
 | Hide/delete | Delete or Backspace |
 | Undo | Ctrl+Z |
 | Redo | Ctrl+Y or Ctrl+Shift+Z |
@@ -63,9 +69,9 @@ If Chrome cannot write to the chosen repository, LayoutLens downloads the same r
 
 The ribbon also provides PowerPoint-like alignment and distribution commands.
 
-While S is held, the cursor becomes a crosshair and marquee selection can start directly over components—not only over empty screenshot space. Releasing S immediately restores the Move cursor so you can drag the selected group.
+While S is held, the cursor becomes a crosshair and marquee selection can start directly over components—not only over empty screenshot space. Releasing S immediately restores the tool that was active before the shortcut.
 
-Selected components receive a compact floating toolbar for Hide, Duplicate, Reset, Add note, and Parent selection. Notes are movable text boxes with arrow pointers. They are exported separately in `annotated.png`, so Codex can distinguish design instructions from UI that should actually be implemented.
+Selected components receive a compact floating toolbar for Hide, Duplicate, Reset, Add note, and Parent selection. Notes are movable text boxes with one or more arrow pointers. Copied notes keep every arrow's direction when pasted at the last clicked canvas location. They are exported separately in `annotated.png`, so Codex can distinguish design instructions from UI that should actually be implemented.
 
 Move operations snap to the viewport, nearby component edges and centers, and equal gaps between neighboring components. Original locations are filled with an interpolated four-corner background patch instead of a single flat color.
 

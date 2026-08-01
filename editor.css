@@ -71,11 +71,14 @@ body.show-right .format-panel, .format-panel:hover, .format-panel:focus-within {
 .object.selected { z-index: 10; }
 .object.secondary-selected { z-index: 9; }
 .object.clone::before { content: "Copy"; position: absolute; z-index: 8; left: 6px; top: 6px; border-radius: 4px; padding: 3px 5px; background: #171715; color: #fff; font-size: 9px; font-weight: 800; line-height: 1; pointer-events: none; }
+.slide.smart-tool-mode { cursor: default; }
+.slide.smart-tool-mode .object { cursor: pointer; }
+.slide.smart-tool-mode .object.selected, .slide.smart-tool-mode .object.secondary-selected { cursor: move; }
 .slide.select-tool-mode, .slide.select-tool-mode .object { cursor: default; }
 .slide.move-tool-mode, .slide.move-tool-mode .object { cursor: move; }
 .slide.move-tool-mode .object:hover::after { border-color: rgba(210,71,38,.8); }
 .slide.move-tool-mode .object.selected::after { border-color: var(--accent); }
-.slide .object.moving, body.dragging .slide.move-tool-mode, body.dragging .slide.move-tool-mode .object { cursor: grabbing; }
+.slide .object.moving, body.dragging .slide.smart-tool-mode, body.dragging .slide.smart-tool-mode .object, body.dragging .slide.move-tool-mode, body.dragging .slide.move-tool-mode .object { cursor: grabbing; }
 .slide.box-select-mode, .slide.box-select-mode .object { cursor: crosshair; }
 .resize-handle { position: absolute; z-index: 5; width: 11px; height: 11px; border: 1.5px solid var(--selection); background: #fff; pointer-events: auto; }
 .resize-handle[data-handle="nw"] { left: -5px; top: -5px; cursor: nwse-resize; }
@@ -98,6 +101,7 @@ body.show-right .format-panel, .format-panel:hover, .format-panel:focus-within {
 .annotation-pointer-handle { position: absolute; z-index: 2; width: 16px; height: 16px; border: 2px solid #fff; border-radius: 50%; padding: 0; background: #b33d86; box-shadow: 0 0 0 1px #8e2768, 0 2px 7px rgba(0,0,0,.28); cursor: crosshair; pointer-events: auto; touch-action: none; transform: translate(-50%, -50%); }
 .annotation-pointer-handle:hover, .annotation-pointer-handle:focus-visible { width: 20px; height: 20px; outline: 2px solid #fff; outline-offset: 2px; }
 .annotation-card { position: absolute; width: 210px; min-height: 92px; border: 1px solid #a92e79; border-radius: 7px; background: rgba(255,248,214,.97); box-shadow: 0 4px 12px rgba(0,0,0,.2); pointer-events: auto; }
+.annotation-card.active { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #b33d86, 0 5px 16px rgba(0,0,0,.24); }
 .annotation-header { display: flex; align-items: center; justify-content: space-between; height: 25px; padding: 0 5px 0 9px; border-bottom: 1px solid rgba(169,46,121,.25); color: #8e2768; font-size: 10px; font-weight: 750; cursor: move; }
 .annotation-header span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .annotation-remove { width: 20px; height: 20px; border: 0; border-radius: 3px; padding: 0; background: transparent; color: #8e2768; font-size: 16px; line-height: 1; }

@@ -14,15 +14,16 @@
   }
 
   function normalizeToolMode(mode) {
-    return ["select", "move", "box"].includes(mode) ? mode : "select";
+    return ["smart", "select", "move", "box"].includes(mode) ? mode : "smart";
   }
 
-  function pointerIntent(toolMode, targetKind) {
+  function pointerIntent(toolMode, targetKind, isSelected = false) {
     const mode = normalizeToolMode(toolMode);
     if (targetKind === "resize") return "resize";
     if (targetKind === "rotate") return "rotate";
     if (mode === "box") return "box-select";
-    if (targetKind === "background") return mode === "select" ? "box-select" : "clear";
+    if (targetKind === "background") return mode === "move" ? "clear" : "box-select";
+    if (mode === "smart") return isSelected ? "move" : "select";
     return mode === "move" ? "move" : "select";
   }
 

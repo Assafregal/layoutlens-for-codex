@@ -22,8 +22,17 @@ test("touch requires a larger threshold to absorb finger jitter", () => {
   assert.equal(hasCrossedDragThreshold(start, { x: 28, y: 20 }, "touch"), true);
 });
 
-test("Select and Move tools have distinct pointer intents", () => {
+test("Smart tool selects new objects and moves selected objects", () => {
+  assert.equal(pointerIntent("smart", "object", false), "select");
+  assert.equal(pointerIntent("smart", "object", true), "move");
+  assert.equal(pointerIntent("smart", "background"), "box-select");
+  assert.equal(pointerIntent("smart", "resize", true), "resize");
+  assert.equal(pointerIntent("smart", "rotate", true), "rotate");
+});
+
+test("Select and Move remain distinct manual overrides", () => {
   assert.equal(pointerIntent("select", "object"), "select");
+  assert.equal(pointerIntent("select", "object", true), "select");
   assert.equal(pointerIntent("select", "background"), "box-select");
   assert.equal(pointerIntent("move", "object"), "move");
   assert.equal(pointerIntent("move", "background"), "clear");
@@ -32,7 +41,8 @@ test("Select and Move tools have distinct pointer intents", () => {
   assert.equal(pointerIntent("move", "rotate"), "rotate");
 });
 
-test("unknown tools safely fall back to Select", () => {
-  assert.equal(normalizeToolMode("paint"), "select");
+test("unknown tools safely fall back to Smart", () => {
+  assert.equal(normalizeToolMode("paint"), "smart");
   assert.equal(pointerIntent("paint", "object"), "select");
+  assert.equal(pointerIntent("paint", "object", true), "move");
 });

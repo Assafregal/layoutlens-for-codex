@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { requestLocation, writeArtifacts } = require("../workspace-export.js");
+const { REQUEST_LIBRARY_NAME, promptLocation, requestLocation, writeArtifacts } = require("../workspace-export.js");
 
 class FakeFileHandle {
   constructor(name) {
@@ -41,7 +41,7 @@ class FakeDirectoryHandle {
 }
 
 test("workspace export writes and verifies every request artifact", async () => {
-  const root = new FakeDirectoryHandle("e2e-project");
+  const root = new FakeDirectoryHandle(REQUEST_LIBRARY_NAME);
   const artifacts = {
     files: [
       { name: "before.png", data: new Uint8Array([1, 2, 3]) },
@@ -52,11 +52,12 @@ test("workspace export writes and verifies every request artifact", async () => 
   };
 
   const result = await writeArtifacts(root, "ui-request-e2e", artifacts);
-  const requestFolder = root.directories.get(".codex").directories.get("ui-requests").directories.get("ui-request-e2e");
+  const requestFolder = root.directories.get("ui-request-e2e");
 
   assert.deepEqual(result, {
-    projectName: "e2e-project",
-    relativePath: ".codex/ui-requests/ui-request-e2e/",
+    libraryName: REQUEST_LIBRARY_NAME,
+    requestName: "ui-request-e2e",
+    documentsRelativePath: `${REQUEST_LIBRARY_NAME}/ui-request-e2e/`,
     fileCount: 4
   });
   for (const expected of artifacts.files) {
@@ -64,9 +65,26 @@ test("workspace export writes and verifies every request artifact", async () => 
   }
 });
 
-test("request location starts with the folder selected by the user", () => {
-  assert.deepEqual(requestLocation({ name: "PET_Manager" }, "ui-request-2026-07-21"), {
-    projectName: "PET_Manager",
-    relativePath: ".codex/ui-requests/ui-request-2026-07-21/"
+test("request location is stable beneath the Documents request library", () => {
+  assert.deepEqual(requestLocation({ name: REQUEST_LIBRARY_NAME }, "ui-request-2026-07-21"), {
+    libraryName: REQUEST_LIBRARY_NAME,
+    requestName: "ui-request-2026-07-21",
+    documentsRelativePath: `${REQUEST_LIBRARY_NAME}/ui-request-2026-07-21/`
   });
+});
+
+test("prompt location points Codex to Documents without a drive-wide search", () => {
+  const documentsRelativePath = `${REQUEST_LIBRARY_NAME}/ui-request-sample/`;
+  const prompt = promptLocation({
+    libraryName: REQUEST_LIBRARY_NAME,
+    requestName: "ui-request-sample",
+    documentsRelativePath
+  });
+
+  assert.equal(prompt, [
+    "Request files are in the current user's Documents folder:",
+    `\`${documentsRelativePath}\``,
+    "Resolve the operating system's Documents location directly; do not search the entire drive."
+  ].join("\n"));
+  assert.doesNotMatch(prompt, /project root|selected folder/i);
 });

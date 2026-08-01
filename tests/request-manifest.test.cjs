@@ -99,7 +99,7 @@ test("manifest declares its authority hierarchy and preserves semantic selector 
     selectorHints
   })], session);
 
-  assert.equal(manifest.schemaVersion, 2);
+  assert.equal(manifest.schemaVersion, 3);
   assert.equal(manifest.authority.primary, "changes.json");
   assert.match(manifest.authority.noteOnlyChanges, /authoritative/);
   assert.equal(manifest.changes[0].selectorMatchCount, 3);
@@ -130,4 +130,37 @@ test("a free-form note pointer identifies the smallest child selected at its end
   assert.equal(target.role, "button");
   assert.equal(target.accessibleName, "Full calendar");
   assert.equal(target.selectorMatchCount, 2);
+});
+
+test("multiple notes and arrows are preserved in the manifest", () => {
+  const annotated = item({
+    id: "annotated-card",
+    notes: [
+      {
+        id: "note-a",
+        text: "Use this treatment in both places",
+        x: 240,
+        y: 100,
+        pointers: [
+          { id: "pointer-a", x: 80, y: 60, targetId: "annotated-card" },
+          { id: "pointer-b", x: 120, y: 160, targetId: "second-target" }
+        ]
+      },
+      {
+        id: "note-b",
+        text: "Copied note",
+        x: 440,
+        y: 220,
+        pointers: [{ id: "pointer-c", x: 280, y: 180, targetId: "annotated-card" }]
+      }
+    ]
+  });
+  const secondTarget = item({ id: "second-target", label: "Second target", role: "button" });
+  const manifest = build([annotated, secondTarget], session);
+  const change = manifest.changes[0];
+
+  assert.equal(change.notes.length, 2);
+  assert.equal(change.notes[0].box.pointers.length, 2);
+  assert.equal(change.notes[0].box.pointers[1].targetElement.id, "second-target");
+  assert.deepEqual(change.noteBox, change.notes[0].box);
 });

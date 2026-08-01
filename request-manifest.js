@@ -10,13 +10,63 @@
   }
 
   function isModified(item) {
-    return item.isClone || geometryChanged(item) || Boolean(item.note);
+    return item.isClone || geometryChanged(item) || notesForItem(item).length > 0;
+  }
+
+  function notesForItem(item) {
+    const notes = Array.isArray(item.notes)
+      ? item.notes.filter((note) => note.text && note.text.trim())
+      : [];
+    if (notes.length) return notes;
+    if (!item.note) return [];
+    return [{
+      id: `legacy-${item.id}`,
+      text: item.note,
+      x: item.noteX,
+      y: item.noteY,
+      pointers: [{ x: item.noteTargetX, y: item.noteTargetY, targetId: item.noteTargetId }]
+    }];
+  }
+
+  function pointerManifest(pointer, item, itemsById) {
+    const pointerTarget = itemsById.get(pointer.targetId) || item;
+    return {
+      x: Math.round(Number.isFinite(pointer.x) ? pointer.x : item.x + item.width / 2),
+      y: Math.round(Number.isFinite(pointer.y) ? pointer.y : item.y + item.height / 2),
+      mode: "freeform",
+      targetElement: {
+        id: pointerTarget.id,
+        label: pointerTarget.label,
+        role: pointerTarget.role,
+        accessibleName: pointerTarget.accessibleName || null,
+        selector: pointerTarget.selector,
+        selectorMatchCount: Number.isInteger(pointerTarget.selectorMatchCount) ? pointerTarget.selectorMatchCount : null,
+        selectorHints: pointerTarget.selectorHints || null
+      }
+    };
+  }
+
+  function noteManifest(note, item, itemsById) {
+    const pointers = (Array.isArray(note.pointers) && note.pointers.length ? note.pointers : [{}])
+      .map((pointer) => pointerManifest(pointer, item, itemsById));
+    return {
+      id: note.id,
+      text: note.text,
+      box: {
+        x: Math.round(Number.isFinite(note.x) ? note.x : item.x),
+        y: Math.round(Number.isFinite(note.y) ? note.y : item.y),
+        pointer: pointers[0],
+        pointers,
+        pointsTo: item.id
+      }
+    };
   }
 
   function build(items, session) {
     const itemsById = new Map(items.map((item) => [item.id, item]));
     const changes = items.filter(isModified).map((item) => {
-      const pointerTarget = itemsById.get(item.noteTargetId) || item;
+      const notes = notesForItem(item).map((note) => noteManifest(note, item, itemsById));
+      const firstNote = notes[0] || null;
       return ({
       id: item.id,
       selector: item.selector,
@@ -37,32 +87,15 @@
       before: item.isClone ? null : roundedRect(item.original),
       after: item.hidden ? null : roundedRect(item),
       rotation: Math.round(item.rotation * 10) / 10,
-      note: item.note || null,
-      noteBox: item.note ? {
-        x: Math.round(item.noteX),
-        y: Math.round(item.noteY),
-        pointer: {
-          x: Math.round(Number.isFinite(item.noteTargetX) ? item.noteTargetX : item.x + item.width / 2),
-          y: Math.round(Number.isFinite(item.noteTargetY) ? item.noteTargetY : item.y + item.height / 2),
-          mode: "freeform",
-          targetElement: {
-            id: pointerTarget.id,
-            label: pointerTarget.label,
-            role: pointerTarget.role,
-            accessibleName: pointerTarget.accessibleName || null,
-            selector: pointerTarget.selector,
-            selectorMatchCount: Number.isInteger(pointerTarget.selectorMatchCount) ? pointerTarget.selectorMatchCount : null,
-            selectorHints: pointerTarget.selectorHints || null
-          }
-        },
-        pointsTo: item.id
-      } : null,
+      note: firstNote?.text || null,
+      noteBox: firstNote?.box || null,
+      notes,
       sourceId: item.isClone ? item.sourceId : undefined
       });
     });
 
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
       source: { title: session.title, url: session.url, capturedAt: session.capturedAt },
       viewport: session.viewport,
       authority: {
@@ -76,7 +109,7 @@
     };
   }
 
-  const api = { build, geometryChanged, isModified, roundedRect };
+  const api = { build, geometryChanged, isModified, roundedRect, notesForItem };
   root.LayoutLensRequestManifest = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

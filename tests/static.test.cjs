@@ -75,10 +75,12 @@ test("smart minimal editor features are wired into the visual workspace", () => 
   assert.match(editor, /hasCrossedDragThreshold/);
   assert.match(editor, /pointerIntent\(state\.toolMode/);
   assert.match(editor, /const threshold = 6 \/ state\.scale/);
+  assert.match(html, /data-tool-mode="smart"/);
   assert.match(html, /data-tool-mode="select"/);
   assert.match(html, /data-tool-mode="move"/);
   assert.match(html, /interaction-policy\.js/);
   assert.match(html, /request-manifest\.js/);
+  assert.match(styles, /\.slide\.smart-tool-mode/);
   assert.match(styles, /\.slide\.select-tool-mode/);
   assert.match(styles, /\.slide\.move-tool-mode/);
   assert.match(editor, /state\.controlPressed/);
@@ -86,6 +88,13 @@ test("smart minimal editor features are wired into the visual workspace", () => 
   assert.match(editor, /event\.key\.toLowerCase\(\) === "s" && state\.toolMode === "box"\) setToolMode\(state\.previousToolMode, false\)/);
   assert.match(editor, /function renderBaseCanvas/);
   assert.match(html, /class="mode-hud"/);
+  assert.match(editor, /addEventListener\("dblclick", onObjectDoubleClick\)/);
+  assert.match(editor, /function onObjectDoubleClick/);
+  assert.match(editor, /nextOverlappingId/);
+  assert.match(editor, /state\.selection\.has\(item\.id\).*addHandles/s);
+  assert.match(editor, /function resizeSelection/);
+  assert.match(editor, /sourceAfter\.width \/ action\.sourceInitial\.width/);
+  assert.match(editor, /cycle: event\.altKey/);
   assert.match(html, /data-edge="top"/);
   assert.match(html, /data-edge="left"/);
   assert.match(html, /data-edge="right"/);
@@ -122,36 +131,48 @@ test("annotations have draggable free-form pointer targets", () => {
   assert.match(editor, /className = "annotation-pointer-handle"/);
   assert.match(editor, /function startNoteTargetMove/);
   assert.match(editor, /type: "note-target-move"/);
-  assert.match(editor, /ensureNoteTarget\(item\)/);
+  assert.match(editor, /ensureNotePointers\(item, note\)/);
+  assert.match(editor, /event\.ctrlKey \|\| event\.metaKey/);
+  assert.match(editor, /note\.pointers\.push\(movingPointer\)/);
+  assert.match(editor, /function copyActiveNote/);
+  assert.match(editor, /function pasteCopiedNote/);
+  assert.match(editor, /addEventListener\("copy", onCopyNote\)/);
+  assert.match(editor, /addEventListener\("paste", onPasteNote\)/);
+  assert.match(editor, /application\/x-layoutlens-note/);
   assert.match(styles, /\.annotation-pointer-handle\s*\{/);
   assert.match(manifest, /mode: "freeform"/);
   assert.match(editor, /header\.innerHTML = `<span>NOTE<\/span>/);
   assert.doesNotMatch(editor, /NOTE → \$\{escapeHtml\(item\.label\)\}/);
 });
 
-test("export prompt declares changes.json authority and note-only precedence", () => {
+test("export prompt concisely declares artifact authority", () => {
   const editor = fs.readFileSync(path.join(root, "editor.js"), "utf8");
   const manifest = fs.readFileSync(path.join(root, "request-manifest.js"), "utf8");
-  assert.match(editor, /changes\.json.*is the authoritative record/);
-  assert.match(editor, /Written annotations are authoritative for note-only changes/);
-  assert.match(editor, /target\.png.*previews direct visual and geometric edits/);
+  assert.match(editor, /changes\.json.*authoritative/);
+  assert.match(editor, /annotated\.png.*note targets/);
+  assert.match(editor, /target\.png.*visual preview/);
   assert.match(manifest, /primary: "changes\.json"/);
-  assert.match(manifest, /schemaVersion: 2/);
+  assert.match(manifest, /schemaVersion: 3/);
 });
 
-test("Send to Codex explains project-folder access before opening Explorer", () => {
+test("Export to Codex uses a reusable Documents request library", () => {
   const html = fs.readFileSync(path.join(root, "editor.html"), "utf8");
   const editor = fs.readFileSync(path.join(root, "editor.js"), "utf8");
   const styles = fs.readFileSync(path.join(root, "editor.css"), "utf8");
   assert.match(html, /id="workspace-dialog"/);
-  assert.match(html, /Choose the project Codex should edit/);
-  assert.match(html, /<code>\.codex\/ui-requests\/ui-request-\[date\]\/<\/code>/);
+  assert.match(html, /Connect your LayoutLens Requests folder/);
+  assert.match(html, /<code>Documents\/LayoutLens Requests\/ui-request-\[date\]\/<\/code>/);
   assert.match(html, /Nothing is uploaded by LayoutLens/);
+  assert.match(html, /project must already be open in Codex/i);
   assert.match(editor, /addEventListener\("click", openWorkspaceDialog\)/);
   assert.match(editor, /error\?\.name === "AbortError"/);
-  assert.match(html, /will ask every time/i);
-  assert.match(editor, /startIn: previous \|\| "documents"/);
-  assert.doesNotMatch(editor, /queryPermission\(options\)/);
+  assert.match(html, /may ask again if Chrome loses permission/i);
+  assert.match(editor, /startIn: "documents"/);
+  assert.match(editor, /id: "layoutlens-request-library"/);
+  assert.match(editor, /requestLibraryStore/);
+  assert.match(editor, /queryPermission\(options\)/);
+  assert.match(editor, /requestPermission\(options\)/);
+  assert.match(editor, /INVALID_REQUEST_LIBRARY/);
   assert.match(html, /id="export-codex-label">Export to Codex/);
   assert.match(editor, /ui\["export-codex-label"\]\.textContent = "Preparing…"/);
   assert.match(editor, /ui\["export-codex-label"\]\.textContent = "Export to Codex"/);
@@ -159,10 +180,14 @@ test("Send to Codex explains project-folder access before opening Explorer", () 
   const workspaceExport = fs.readFileSync(path.join(root, "workspace-export.js"), "utf8");
   assert.doesNotMatch(workspaceExport, /displayPath/);
   assert.match(workspaceExport, /writtenFile\.size !== expected\.data\.byteLength/);
+  assert.match(workspaceExport, /REQUEST_LIBRARY_NAME = "LayoutLens Requests"/);
+  assert.match(workspaceExport, /requestLibrary\.getDirectoryHandle\(requestName/);
   assert.match(editor, /Saved and verified/);
-  assert.match(editor, /The request path inside it is/);
-  assert.match(editor, /The selected project folder is/);
-  assert.match(editor, /do not prepend the folder name again/);
+  assert.match(editor, /Documents > \$\{saved\.documentsRelativePath\}/);
+  assert.match(editor, /promptLocation\(selectedLocation\)/);
+  assert.match(workspaceExport, /current user's Documents folder/);
+  assert.match(workspaceExport, /do not search the entire drive/);
+  assert.doesNotMatch(workspaceExport, /Project root:|selected folder/);
   assert.ok(html.indexOf('id="export-codex"') > html.indexOf("</nav>"), "Export to Codex should sit outside the top ribbon");
   assert.match(styles, /\.codex-actions\s*\{[^}]*position:\s*fixed/);
   assert.match(styles, /\.codex-export\s*\{[^}]*background:\s*#0b0b0b;[^}]*color:\s*#fff/);

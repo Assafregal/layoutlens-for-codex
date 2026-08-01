@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>LayoutLens Editor</title>
-    <link rel="stylesheet" href="editor.css?v=0.2.10">
+    <link rel="stylesheet" href="editor.css?v=0.2.13">
   </head>
   <body>
     <nav class="ribbon" aria-label="Editing controls">
@@ -47,7 +47,12 @@
 
     <div class="mode-hud" id="mode-hud" aria-label="Canvas interaction mode">
       <div class="tool-switch" role="toolbar" aria-label="Canvas tools">
-        <button class="tool-button" type="button" data-tool-mode="select" aria-pressed="true" title="Select tool (V)">
+        <button class="tool-button" type="button" data-tool-mode="smart" aria-pressed="true" title="Smart tool (A)">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2.8v13.1l3.4-3.1 2.4 4.4 2.2-1.2-2.4-4.3 4.5-.7L4 2.8Z"></path><path d="M13.7 2.2v2.1M17 5.5h-2.1M15.9 3.3l-1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path></svg>
+          <span>Smart</span>
+          <kbd>A</kbd>
+        </button>
+        <button class="tool-button" type="button" data-tool-mode="select" aria-pressed="false" title="Select tool (V)">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2.8v13.1l3.4-3.1 2.4 4.4 2.2-1.2-2.4-4.3 4.5-.7L4 2.8Z"></path></svg>
           <span>Select</span>
           <kbd>V</kbd>
@@ -58,23 +63,28 @@
           <kbd>M</kbd>
         </button>
       </div>
-      <span id="mode-help">Click to select &middot; drag for a selection box</span>
-      <span id="mode-status" class="sr-only" role="status" aria-live="polite">Select tool active</span>
+      <span id="mode-help">Click to select &middot; drag selected components &middot; drag empty space to box-select</span>
+      <span id="mode-status" class="sr-only" role="status" aria-live="polite">Smart tool active</span>
     </div>
     <div class="codex-actions">
       <section class="quick-guide" id="quick-guide" aria-labelledby="quick-guide-title" hidden>
         <h2 id="quick-guide-title">Quick guide</h2>
-        <p>Use Select to choose components and Move to reposition them. The pointer shape always reflects the active tool.</p>
+        <p>Smart mode selects what you click and moves only components that are already selected. Select and Move remain available as manual overrides.</p>
         <ul>
-          <li><kbd>V</kbd><span>Select tool; drag for a selection box</span></li>
-          <li><kbd>M</kbd><span>Move tool; drag selected components</span></li>
+          <li><kbd>A</kbd><span>Smart tool; select, move, or box-select based on context</span></li>
+          <li><kbd>V</kbd><span>Select-only override; drag for a selection box</span></li>
+          <li><kbd>M</kbd><span>Move-only override; drag components</span></li>
           <li><kbd>Ctrl + click</kbd><span>Add or remove an item</span></li>
+          <li><kbd>Alt + click</kbd><span>Cycle through nested components</span></li>
+          <li><kbd>Double-click</kbd><span>Cycle through every overlapping component at that point</span></li>
           <li><kbd>Hold S + drag</kbd><span>Box select; right encloses, left touches</span></li>
           <li><kbd>Hold B</kbd> <span>Preview the original page</span></li>
           <li><kbd>Ctrl Z / Y</kbd> <span>Undo or redo</span></li>
           <li><kbd>Ctrl D</kbd> <span>Duplicate selection</span></li>
+          <li><kbd>Ctrl C / V</kbd> <span>Copy a selected note; click the canvas, then paste it there</span></li>
           <li><kbd>Arrows</kbd> <span>Nudge 1px; hold Shift for 10px</span></li>
-          <li><kbd>Note dot</kbd> <span>Drag the arrow tip to the exact detail</span></li>
+          <li><kbd>Selection dots</kbd> <span>Drag any selected item’s handle to resize the full selection</span></li>
+          <li><kbd>Note dot</kbd> <span>Drag the arrow tip; Ctrl-drag it to add another arrow</span></li>
           <li><kbd>Delete</kbd> <span>Hide selection</span></li>
         </ul>
       </section>
@@ -154,22 +164,20 @@
       <section class="dialog workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="workspace-title">
         <button class="dialog-close" id="close-workspace-dialog" aria-label="Close">×</button>
         <div class="folder-icon" aria-hidden="true">⌂</div>
-        <h2 id="workspace-title">Choose the project Codex should edit</h2>
-        <p>In the Explorer window, select the <strong>root folder of your app or repository</strong>—the folder that contains its source code, such as <code>package.json</code>, <code>src</code>, or <code>.git</code>.</p>
+        <h2 id="workspace-title">Connect your LayoutLens Requests folder</h2>
+        <p>In your Documents folder, create or select one folder named <strong>LayoutLens Requests</strong>. LayoutLens will reuse it for future exports.</p>
         <div class="save-explanation">
-          <strong>Why LayoutLens needs this</strong>
-          <p>It will save this visual request inside the selected project so Codex can read it directly:</p>
-          <p><strong>Selected folder:</strong> the project folder you choose</p>
-          <code>.codex/ui-requests/ui-request-[date]/</code>
-          <p>The copied prompt keeps the selected folder name separate from this relative request path.</p>
+          <strong>Where requests are saved</strong>
+          <code>Documents/LayoutLens Requests/ui-request-[date]/</code>
+          <p>The prompt tells Codex to resolve your operating system's Documents location directly, so usernames, OneDrive, and localized folder names do not need to be hardcoded.</p>
           <p>The folder contains the before image, target image, structured changes, notes, and prompt. Nothing is uploaded by LayoutLens.</p>
-          <p><strong>LayoutLens will ask every time.</strong> It will not silently reuse a project selected for an earlier request.</p>
+          <p><strong>Your project must already be open in Codex.</strong> LayoutLens remembers only this request-library folder and may ask again if Chrome loses permission.</p>
         </div>
         <div class="dialog-actions split-actions">
           <button class="secondary" id="workspace-zip">Download ZIP instead</button>
           <div>
             <button class="secondary" id="cancel-workspace">Cancel</button>
-            <button class="primary" id="choose-workspace">Choose project folder</button>
+            <button class="primary" id="choose-workspace">Use LayoutLens Requests</button>
           </div>
         </div>
       </section>
@@ -188,11 +196,11 @@
       </section>
     </div>
 
-    <script src="selection-geometry.js?v=0.2.10"></script>
-    <script src="interaction-policy.js?v=0.2.10"></script>
-    <script src="request-manifest.js?v=0.2.10"></script>
-    <script src="zip.js?v=0.2.10"></script>
-    <script src="workspace-export.js?v=0.2.10"></script>
-    <script src="editor.js?v=0.2.10"></script>
+    <script src="selection-geometry.js?v=0.2.13"></script>
+    <script src="interaction-policy.js?v=0.2.13"></script>
+    <script src="request-manifest.js?v=0.2.13"></script>
+    <script src="zip.js?v=0.2.13"></script>
+    <script src="workspace-export.js?v=0.2.13"></script>
+    <script src="editor.js?v=0.2.13"></script>
   </body>
 </html>

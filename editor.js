@@ -16,9 +16,12 @@ const state = {
   backgroundCache: new Map(),
   pixelContext: null,
   lastCycle: null,
-  toolMode: "select",
-  previousToolMode: "select",
+  toolMode: "smart",
+  previousToolMode: "smart",
   controlPressed: false,
+  activeNoteId: null,
+  noteClipboard: null,
+  pastePoint: null,
   search: ""
 };
 
@@ -75,6 +78,7 @@ async function init() {
       noteTargetX: null,
       noteTargetY: null,
       noteTargetId: null,
+      notes: [],
       isClone: false,
       sourceId: element.id
     });
@@ -113,6 +117,13 @@ function bindEvents() {
   document.addEventListener("pointercancel", cancelInteraction);
   document.addEventListener("pointerleave", hideEdgeOverlays);
   document.addEventListener("keydown", onKeyDown);
+  document.addEventListener("copy", onCopyNote);
+  document.addEventListener("paste", onPasteNote);
+  ui.slide.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || event.target.closest("#selection-toolbar, .annotation-card, .annotation-pointer-handle")) return;
+    state.pastePoint = slidePoint(event);
+    state.activeNoteId = null;
+  }, true);
   ui["mode-hud"].addEventListener("click", (event) => {
     const button = event.target.closest("[data-tool-mode]");
     if (button) setToolMode(button.dataset.toolMode);
@@ -192,7 +203,7 @@ function bindEvents() {
     await navigator.clipboard.writeText(ui["export-prompt"].value);
     showToast("Prompt copied");
   });
-  setToolMode("select", false);
+  setToolMode("smart", false);
 }
 
 function bindFormatFields() {
@@ -219,9 +230,15 @@ function bindFormatFields() {
   ui["field-note"].addEventListener("change", () => {
     const item = primaryItem();
     if (!item) return;
-    item.note = ui["field-note"].value.trim();
-    item.noteOpen = Boolean(item.note);
-    if (item.noteOpen) ensureNotePosition(item);
+    const value = ui["field-note"].value.trim();
+    let note = primaryNoteForItem(item);
+    if (!note && value) note = createNote(item);
+    if (note) {
+      note.text = value;
+      note.open = Boolean(value);
+      if (!value) removeNote(item, note.id);
+      else state.activeNoteId = note.id;
+    }
     commitHistory();
     render();
   });
@@ -282,7 +299,9 @@ function renderObjects() {
     element.classList.toggle("secondary-selected", state.selection.has(item.id) && state.primaryId !== item.id);
     element.classList.toggle("moving", state.interaction?.type === "move" && state.interaction.active && state.selection.has(item.id));
     element.querySelectorAll(".resize-handle,.rotation-stem,.rotate-handle").forEach((handle) => handle.remove());
-    if (state.primaryId === item.id && !item.hidden && state.interaction?.type !== "marquee") addHandles(element);
+    if (state.selection.has(item.id) && !item.hidden && state.interaction?.type !== "marquee") {
+      addHandles(element, state.primaryId === item.id);
+    }
   }
 }
 
@@ -292,16 +311,18 @@ function createObjectElement(item) {
   element.dataset.id = item.id;
   element.title = item.label;
   element.addEventListener("pointerdown", onObjectPointerDown);
+  element.addEventListener("dblclick", onObjectDoubleClick);
   return element;
 }
 
-function addHandles(element) {
+function addHandles(element, includeRotation = false) {
   for (const name of HANDLE_NAMES) {
     const handle = document.createElement("span");
     handle.className = "resize-handle";
     handle.dataset.handle = name;
     element.append(handle);
   }
+  if (!includeRotation) return;
   const stem = document.createElement("span");
   stem.className = "rotation-stem";
   const rotate = document.createElement("span");
@@ -347,60 +368,68 @@ function renderAnnotations() {
   ui.annotations.replaceChildren();
   ui["annotation-lines"].replaceChildren();
   for (const item of state.items.values()) {
-    if (item.hidden || (!item.noteOpen && !item.note)) continue;
-    ensureNotePosition(item);
-    ensureNoteTarget(item);
+    if (item.hidden) continue;
+    for (const note of notesForItem(item)) {
+      if (!note.open && !note.text) continue;
+      ensureNotePosition(item, note);
+      ensureNotePointers(item, note);
 
-    const target = { x: item.noteTargetX, y: item.noteTargetY };
-    const noteRect = { x: item.noteX, y: item.noteY, width: NOTE_WIDTH, height: NOTE_HEIGHT };
-    const start = pointOnRectToward(noteRect, target);
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    line.setAttribute("x1", start.x);
-    line.setAttribute("y1", start.y);
-    line.setAttribute("x2", target.x);
-    line.setAttribute("y2", target.y);
-    ui["annotation-lines"].append(line);
+      const noteRect = { x: note.x, y: note.y, width: NOTE_WIDTH, height: NOTE_HEIGHT };
+      for (const notePointer of note.pointers) {
+        const target = { x: notePointer.x, y: notePointer.y };
+        const start = pointOnRectToward(noteRect, target);
+        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        line.setAttribute("x1", start.x);
+        line.setAttribute("y1", start.y);
+        line.setAttribute("x2", target.x);
+        line.setAttribute("y2", target.y);
+        ui["annotation-lines"].append(line);
 
-    const pointer = document.createElement("button");
-    pointer.type = "button";
-    pointer.className = "annotation-pointer-handle";
-    pointer.dataset.id = item.id;
-    pointer.style.left = `${target.x}px`;
-    pointer.style.top = `${target.y}px`;
-    const targetItem = state.items.get(item.noteTargetId);
-    pointer.title = targetItem
-      ? `Drag note pointer · currently targeting ${targetItem.label}`
-      : "Drag the arrow tip to the exact detail this note refers to";
-    pointer.setAttribute("aria-label", `Move note pointer for ${item.label}`);
-    pointer.addEventListener("pointerdown", (event) => startNoteTargetMove(event, item));
+        const pointer = document.createElement("button");
+        pointer.type = "button";
+        pointer.className = "annotation-pointer-handle";
+        pointer.dataset.noteId = note.id;
+        pointer.dataset.pointerId = notePointer.id;
+        pointer.style.left = `${target.x}px`;
+        pointer.style.top = `${target.y}px`;
+        const targetItem = state.items.get(notePointer.targetId);
+        pointer.title = targetItem
+          ? `Drag arrow · Ctrl-drag to add another · targeting ${targetItem.label}`
+          : "Drag arrow · Ctrl-drag to add another arrow";
+        pointer.setAttribute("aria-label", `Move arrow for note on ${item.label}; Control-drag to add another arrow`);
+        pointer.addEventListener("pointerdown", (event) => startNoteTargetMove(event, item, note, notePointer));
+        ui.annotations.append(pointer);
+      }
 
-    const card = document.createElement("div");
-    card.className = "annotation-card";
-    card.dataset.id = item.id;
-    card.style.left = `${item.noteX}px`;
-    card.style.top = `${item.noteY}px`;
-    const header = document.createElement("div");
-    header.className = "annotation-header";
-    header.innerHTML = `<span>NOTE</span><button class="annotation-remove" type="button" title="Remove note">×</button>`;
-    const textarea = document.createElement("textarea");
-    textarea.placeholder = "Describe what Codex should change…";
-    textarea.value = item.note || "";
-    textarea.addEventListener("pointerdown", (event) => event.stopPropagation());
-    textarea.addEventListener("input", () => { item.note = textarea.value; });
-    textarea.addEventListener("change", () => { item.note = textarea.value.trim(); commitHistory(); renderLayers(); });
-    header.addEventListener("pointerdown", (event) => startNoteMove(event, item));
-    header.querySelector(".annotation-remove").addEventListener("pointerdown", (event) => event.stopPropagation());
-    header.querySelector(".annotation-remove").addEventListener("click", () => {
-      item.note = "";
-      item.noteOpen = false;
-      item.noteTargetX = null;
-      item.noteTargetY = null;
-      item.noteTargetId = null;
-      commitHistory();
-      render();
-    });
-    card.append(header, textarea);
-    ui.annotations.append(pointer, card);
+      const card = document.createElement("div");
+      card.className = `annotation-card${state.activeNoteId === note.id ? " active" : ""}`;
+      card.dataset.id = item.id;
+      card.dataset.noteId = note.id;
+      card.style.left = `${note.x}px`;
+      card.style.top = `${note.y}px`;
+      const header = document.createElement("div");
+      header.className = "annotation-header";
+      header.tabIndex = 0;
+      header.innerHTML = `<span>NOTE</span><button class="annotation-remove" type="button" title="Remove note">×</button>`;
+      const textarea = document.createElement("textarea");
+      textarea.placeholder = "Describe what Codex should change…";
+      textarea.value = note.text || "";
+      textarea.addEventListener("pointerdown", (event) => {
+        state.activeNoteId = note.id;
+        event.stopPropagation();
+      });
+      textarea.addEventListener("input", () => { note.text = textarea.value; });
+      textarea.addEventListener("change", () => { note.text = textarea.value.trim(); commitHistory(); renderLayers(); });
+      header.addEventListener("pointerdown", (event) => startNoteMove(event, item, note));
+      header.querySelector(".annotation-remove").addEventListener("pointerdown", (event) => event.stopPropagation());
+      header.querySelector(".annotation-remove").addEventListener("click", () => {
+        removeNote(item, note.id);
+        commitHistory();
+        render();
+      });
+      card.append(header, textarea);
+      ui.annotations.append(card);
+    }
   }
 }
 
@@ -425,63 +454,102 @@ function renderSelectionToolbar() {
   toolbar.style.left = `${x}px`;
   toolbar.style.top = `${y}px`;
   const noteButton = toolbar.querySelector('[data-selection-command="note"]');
-  noteButton.textContent = item.noteOpen || item.note ? "Edit note" : "Add note";
+  noteButton.textContent = notesForItem(item).length ? "Edit note" : "Add note";
 }
 
 function addNoteToSelection() {
   const item = primaryItem();
   if (!item) return;
-  item.noteOpen = true;
-  ensureNotePosition(item);
+  let note = primaryNoteForItem(item);
+  if (!note) note = createNote(item);
+  note.open = true;
+  state.activeNoteId = note.id;
   commitHistory();
   render();
   requestAnimationFrame(() => {
-    const textarea = ui.annotations.querySelector(`.annotation-card[data-id="${CSS.escape(item.id)}"] textarea`);
+    const textarea = ui.annotations.querySelector(`.annotation-card[data-note-id="${CSS.escape(note.id)}"] textarea`);
     textarea?.focus();
   });
 }
 
-function ensureNotePosition(item) {
-  if (Number.isFinite(item.noteX) && Number.isFinite(item.noteY)) return;
+function createNote(item, values = {}) {
   const preferredRight = item.x + item.width + 26;
-  item.noteX = preferredRight + NOTE_WIDTH <= state.session.viewport.width
+  const x = preferredRight + NOTE_WIDTH <= state.session.viewport.width
     ? preferredRight
     : Math.max(8, item.x - NOTE_WIDTH - 26);
-  item.noteY = Math.max(8, Math.min(state.session.viewport.height - NOTE_HEIGHT - 8, item.y));
+  const y = Math.max(8, Math.min(state.session.viewport.height - NOTE_HEIGHT - 8, item.y));
+  const note = {
+    id: values.id || `note-${crypto.randomUUID()}`,
+    text: values.text || "",
+    open: values.open ?? true,
+    x: Number.isFinite(values.x) ? values.x : x,
+    y: Number.isFinite(values.y) ? values.y : y,
+    pointers: Array.isArray(values.pointers) ? values.pointers : []
+  };
+  item.notes ||= [];
+  item.notes.push(note);
+  ensureNotePointers(item, note);
+  return note;
 }
 
-function ensureNoteTarget(item) {
-  if (Number.isFinite(item.noteTargetX) && Number.isFinite(item.noteTargetY)) return;
-  item.noteTargetX = item.x + item.width / 2;
-  item.noteTargetY = item.y + item.height / 2;
-  item.noteTargetId = item.id;
+function ensureNotePosition(item, note) {
+  if (Number.isFinite(note.x) && Number.isFinite(note.y)) return;
+  const preferredRight = item.x + item.width + 26;
+  note.x = preferredRight + NOTE_WIDTH <= state.session.viewport.width
+    ? preferredRight
+    : Math.max(8, item.x - NOTE_WIDTH - 26);
+  note.y = Math.max(8, Math.min(state.session.viewport.height - NOTE_HEIGHT - 8, item.y));
 }
 
-function startNoteMove(event, item) {
+function ensureNotePointers(item, note) {
+  note.pointers ||= [];
+  if (note.pointers.length) return;
+  note.pointers.push({
+    id: `pointer-${crypto.randomUUID()}`,
+    x: item.x + item.width / 2,
+    y: item.y + item.height / 2,
+    targetId: item.id
+  });
+}
+
+function startNoteMove(event, item, note) {
   if (event.target.closest("button")) return;
   event.preventDefault();
   event.stopPropagation();
+  event.currentTarget.focus();
   selectItem(item.id, false);
+  state.activeNoteId = note.id;
   state.interaction = {
     type: "note-move",
     id: item.id,
+    noteId: note.id,
     start: slidePoint(event),
-    initial: { x: item.noteX, y: item.noteY },
+    initial: { x: note.x, y: note.y },
     changed: false
   };
+  renderAnnotations();
 }
 
-function startNoteTargetMove(event, item) {
+function startNoteTargetMove(event, item, note, pointer) {
   if (event.button !== 0) return;
   event.preventDefault();
   event.stopPropagation();
-  ensureNoteTarget(item);
+  state.activeNoteId = note.id;
+  const createPointer = event.ctrlKey || event.metaKey;
+  const movingPointer = createPointer
+    ? { ...pointer, id: `pointer-${crypto.randomUUID()}` }
+    : pointer;
+  if (createPointer) note.pointers.push(movingPointer);
   state.interaction = {
     type: "note-target-move",
     id: item.id,
-    initial: { x: item.noteTargetX, y: item.noteTargetY, targetId: item.noteTargetId },
-    changed: false
+    noteId: note.id,
+    pointerId: movingPointer.id,
+    created: createPointer,
+    initial: { x: movingPointer.x, y: movingPointer.y, targetId: movingPointer.targetId },
+    changed: createPointer
   };
+  renderAnnotations();
 }
 
 function pointOnRectToward(rect, target) {
@@ -503,7 +571,8 @@ function renderLayers() {
     const button = document.createElement("button");
     button.className = `layer${state.selection.has(item.id) ? " selected" : ""}${item.hidden ? " layer-hidden" : ""}`;
     button.dataset.id = item.id;
-    button.innerHTML = `<span class="layer-icon">${escapeHtml(item.tag.slice(0, 3))}</span><span class="layer-text"><strong>${escapeHtml(item.label)}</strong><span>${escapeHtml(item.role || item.tag)}${item.note ? " · has note" : ""}</span></span><span>${item.hidden ? "◉" : ""}</span>`;
+    const noteCount = notesForItem(item).filter((note) => note.text).length;
+    button.innerHTML = `<span class="layer-icon">${escapeHtml(item.tag.slice(0, 3))}</span><span class="layer-text"><strong>${escapeHtml(item.label)}</strong><span>${escapeHtml(item.role || item.tag)}${noteCount ? ` · ${noteCount} ${noteCount === 1 ? "note" : "notes"}` : ""}</span></span><span>${item.hidden ? "◉" : ""}</span>`;
     fragment.append(button);
   }
   ui.layers.replaceChildren(fragment);
@@ -520,7 +589,7 @@ function renderFormatPanel() {
   ui["field-width"].value = Math.round(item.width);
   ui["field-height"].value = Math.round(item.height);
   ui["field-rotation"].value = Math.round(item.rotation);
-  ui["field-note"].value = item.note;
+  ui["field-note"].value = primaryNoteForItem(item)?.text || "";
   ui["field-selector"].value = item.selector;
   ui["hide-selected"].textContent = item.hidden ? "Show component" : "Hide component";
 }
@@ -534,7 +603,8 @@ function onObjectPointerDown(event) {
   const point = slidePoint(event);
   const item = state.items.get(id);
   const targetKind = event.target.dataset.handle ? "resize" : event.target.dataset.rotate ? "rotate" : "object";
-  const intent = LayoutLensInteractionPolicy.pointerIntent(state.toolMode, targetKind);
+  const policyIntent = LayoutLensInteractionPolicy.pointerIntent(state.toolMode, targetKind, state.selection.has(id));
+  const intent = event.altKey && state.toolMode !== "move" && targetKind === "object" ? "select" : policyIntent;
 
   if (intent === "select") {
     state.interaction = {
@@ -544,6 +614,7 @@ function onObjectPointerDown(event) {
       startClient: { x: event.clientX, y: event.clientY },
       pointerType: event.pointerType,
       additive,
+      cycle: event.altKey,
       dragged: false,
       changed: false
     };
@@ -565,8 +636,10 @@ function onObjectPointerDown(event) {
       id,
       handle: event.target.dataset.handle,
       start: point,
-      initial: geometry(item),
-      ratio: item.width / item.height,
+      sourceInitial: geometry(item),
+      initial: [...state.selection]
+        .map((selectedId) => [selectedId, geometry(state.items.get(selectedId))])
+        .filter(([selectedId]) => !state.items.get(selectedId).hidden),
       changed: false
     };
   } else if (intent === "rotate") {
@@ -594,6 +667,20 @@ function onObjectPointerDown(event) {
   }
 }
 
+function onObjectDoubleClick(event) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const point = slidePoint(event);
+  const currentId = state.primaryId || event.currentTarget.dataset.id;
+  const id = LayoutLensSelectionGeometry.nextOverlappingId([...state.items.values()], point, currentId);
+  if (!id) return;
+  state.lastCycle = null;
+  selectItem(id, false);
+  const item = state.items.get(id);
+  showToast(`Selected ${item.label} · double-click to cycle layers`);
+}
+
 function onPointerMove(event) {
   updateEdgeOverlays(event);
   const action = state.interaction;
@@ -617,18 +704,21 @@ function onPointerMove(event) {
       action.pointerType
     );
   } else if (action.type === "note-move") {
-    const item = state.items.get(action.id);
+    const note = findNote(action.noteId)?.note;
+    if (!note) return;
     const dx = point.x - action.start.x;
     const dy = point.y - action.start.y;
-    item.noteX = Math.max(0, Math.min(state.session.viewport.width - NOTE_WIDTH, action.initial.x + dx));
-    item.noteY = Math.max(0, Math.min(state.session.viewport.height - NOTE_HEIGHT, action.initial.y + dy));
+    note.x = Math.max(0, Math.min(state.session.viewport.width - NOTE_WIDTH, action.initial.x + dx));
+    note.y = Math.max(0, Math.min(state.session.viewport.height - NOTE_HEIGHT, action.initial.y + dy));
     action.changed = Math.abs(dx) > .2 || Math.abs(dy) > .2;
   } else if (action.type === "note-target-move") {
-    const item = state.items.get(action.id);
-    item.noteTargetX = Math.max(0, Math.min(state.session.viewport.width, point.x));
-    item.noteTargetY = Math.max(0, Math.min(state.session.viewport.height, point.y));
-    item.noteTargetId = smallestItemAtPoint(point)?.id || null;
-    action.changed = Math.abs(item.noteTargetX - action.initial.x) > .2 || Math.abs(item.noteTargetY - action.initial.y) > .2;
+    const note = findNote(action.noteId)?.note;
+    const notePointer = note?.pointers.find((candidate) => candidate.id === action.pointerId);
+    if (!notePointer) return;
+    notePointer.x = Math.max(0, Math.min(state.session.viewport.width, point.x));
+    notePointer.y = Math.max(0, Math.min(state.session.viewport.height, point.y));
+    notePointer.targetId = smallestItemAtPoint(point)?.id || null;
+    action.changed = action.created || Math.abs(notePointer.x - action.initial.x) > .2 || Math.abs(notePointer.y - action.initial.y) > .2;
   } else if (action.type === "move") {
     if (!action.active) {
       action.active = LayoutLensInteractionPolicy.hasCrossedDragThreshold(
@@ -648,14 +738,11 @@ function onPointerMove(event) {
       const item = state.items.get(id);
       item.x = start.x + dx;
       item.y = start.y + dy;
-      if (Number.isFinite(start.noteTargetX) && Number.isFinite(start.noteTargetY)) {
-        item.noteTargetX = start.noteTargetX + dx;
-        item.noteTargetY = start.noteTargetY + dy;
-      }
+      restorePointerPositions(item, start.notePointers, dx, dy);
     }
     action.changed = Math.abs(dx) > .2 || Math.abs(dy) > .2;
   } else if (action.type === "resize") {
-    resizeItem(state.items.get(action.id), action, point, event.shiftKey);
+    resizeSelection(action, point, event.shiftKey);
     action.changed = true;
   } else if (action.type === "rotate") {
     const item = state.items.get(action.id);
@@ -676,7 +763,8 @@ function onPointerUp() {
   if (state.interaction.type === "pending-select") {
     const action = state.interaction;
     let id = action.fallbackId;
-    if (!action.dragged && !action.additive && state.selection.size <= 1) id = cycleItemAtPoint(action.point, id);
+    if (!action.dragged && action.cycle && !action.additive && state.selection.size <= 1) id = cycleItemAtPoint(action.point, id);
+    else state.lastCycle = null;
     state.interaction = null;
     selectItem(id, action.additive);
     return;
@@ -710,13 +798,24 @@ function cancelInteraction() {
   } else if (action.type === "move" && action.active) {
     for (const [id, start] of action.initial) Object.assign(state.items.get(id), start);
   } else if (action.type === "resize") {
-    Object.assign(state.items.get(action.id), action.initial);
+    for (const [id, start] of action.initial) {
+      Object.assign(state.items.get(id), { x: start.x, y: start.y, width: start.width, height: start.height });
+    }
   } else if (action.type === "rotate") {
     state.items.get(action.id).rotation = action.initialRotation;
   } else if (action.type === "note-move") {
-    Object.assign(state.items.get(action.id), { noteX: action.initial.x, noteY: action.initial.y });
+    const note = findNote(action.noteId)?.note;
+    if (note) Object.assign(note, { x: action.initial.x, y: action.initial.y });
   } else if (action.type === "note-target-move") {
-    Object.assign(state.items.get(action.id), { noteTargetX: action.initial.x, noteTargetY: action.initial.y, noteTargetId: action.initial.targetId });
+    const note = findNote(action.noteId)?.note;
+    if (action.created && note) {
+      const pointerIndex = note.pointers.findIndex((pointer) => pointer.id === action.pointerId);
+      if (pointerIndex >= 0) note.pointers.splice(pointerIndex, 1);
+    }
+    else {
+      const notePointer = note?.pointers.find((pointer) => pointer.id === action.pointerId);
+      if (notePointer) Object.assign(notePointer, { x: action.initial.x, y: action.initial.y, targetId: action.initial.targetId });
+    }
   }
   state.interaction = null;
   document.body.classList.remove("dragging");
@@ -724,31 +823,19 @@ function cancelInteraction() {
   if (state.session) render();
 }
 
-function resizeItem(item, action, point, keepRatio) {
+function resizeSelection(action, point, keepRatio) {
   const dx = point.x - action.start.x;
   const dy = point.y - action.start.y;
-  const start = action.initial;
-  const handle = action.handle;
-  let x = start.x;
-  let y = start.y;
-  let width = start.width;
-  let height = start.height;
-  if (handle.includes("e")) width = start.width + dx;
-  if (handle.includes("s")) height = start.height + dy;
-  if (handle.includes("w")) { width = start.width - dx; x = start.x + dx; }
-  if (handle.includes("n")) { height = start.height - dy; y = start.y + dy; }
-
-  if (keepRatio) {
-    if (["e", "w"].includes(handle)) height = width / action.ratio;
-    else if (["n", "s"].includes(handle)) width = height * action.ratio;
-    else if (Math.abs(width / start.width - 1) > Math.abs(height / start.height - 1)) height = width / action.ratio;
-    else width = height * action.ratio;
-    if (handle.includes("w")) x = start.x + start.width - width;
-    if (handle.includes("n")) y = start.y + start.height - height;
+  const sourceAfter = LayoutLensSelectionGeometry.resizeRect(action.sourceInitial, action.handle, dx, dy, keepRatio);
+  const scaleX = sourceAfter.width / action.sourceInitial.width;
+  const scaleY = sourceAfter.height / action.sourceInitial.height;
+  for (const [id, start] of action.initial) {
+    const width = Math.max(8, start.width * scaleX);
+    const height = Math.max(8, start.height * scaleY);
+    const x = action.handle.includes("w") ? start.x + start.width - width : start.x;
+    const y = action.handle.includes("n") ? start.y + start.height - height : start.y;
+    Object.assign(state.items.get(id), { x, y, width, height });
   }
-  if (width < 8) { if (handle.includes("w")) x -= 8 - width; width = 8; }
-  if (height < 8) { if (handle.includes("n")) y -= 8 - height; height = 8; }
-  Object.assign(item, { x, y, width, height });
 }
 
 function smartSnap(rect) {
@@ -832,9 +919,10 @@ function onKeyDown(event) {
     setToolMode("box", !event.repeat);
     return;
   }
-  if (!editingText && !event.ctrlKey && !event.metaKey && !event.altKey && ["v", "m"].includes(event.key.toLowerCase())) {
+  if (!editingText && !event.ctrlKey && !event.metaKey && !event.altKey && ["a", "v", "m"].includes(event.key.toLowerCase())) {
     event.preventDefault();
-    setToolMode(event.key.toLowerCase() === "m" ? "move" : "select");
+    const shortcuts = { a: "smart", v: "select", m: "move" };
+    setToolMode(shortcuts[event.key.toLowerCase()]);
     return;
   }
   if (event.key === "Escape" && !ui["workspace-dialog"].hidden) {
@@ -847,7 +935,7 @@ function onKeyDown(event) {
     event.preventDefault();
     closeQuickGuide();
     cancelInteraction();
-    setToolMode("select", false);
+    setToolMode("smart", false);
     return;
   }
   if (!editingText && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === "b") {
@@ -920,7 +1008,7 @@ function runCommand(command) {
       if (item.isClone) {
         state.items.delete(id);
         state.selection.delete(id);
-      } else Object.assign(item, { ...item.original, rotation: 0, hidden: false, note: "", noteOpen: false, noteX: null, noteY: null, noteTargetX: null, noteTargetY: null, noteTargetId: null });
+      } else Object.assign(item, { ...item.original, rotation: 0, hidden: false, note: "", noteOpen: false, noteX: null, noteY: null, noteTargetX: null, noteTargetY: null, noteTargetId: null, notes: [] });
     }
     state.primaryId = [...state.selection].at(-1) || null;
   } else if (command.startsWith("align-")) {
@@ -938,6 +1026,19 @@ function duplicateSelection() {
     const source = state.items.get(id);
     if (!source) continue;
     const cloneId = `clone-${crypto.randomUUID()}`;
+    const clonedNotes = notesForItem(source).map((note) => ({
+      ...note,
+      id: `note-${crypto.randomUUID()}`,
+      x: note.x + 16,
+      y: note.y + 16,
+      pointers: note.pointers.map((pointer) => ({
+        ...pointer,
+        id: `pointer-${crypto.randomUUID()}`,
+        x: pointer.x + 16,
+        y: pointer.y + 16,
+        targetId: pointer.targetId === source.id ? cloneId : pointer.targetId
+      }))
+    }));
     const clone = {
       ...source,
       id: cloneId,
@@ -947,6 +1048,7 @@ function duplicateSelection() {
       hidden: false,
       isClone: true,
       sourceId: source.sourceId || source.id,
+      notes: clonedNotes,
       noteX: Number.isFinite(source.noteX) ? source.noteX + 16 : null,
       noteY: Number.isFinite(source.noteY) ? source.noteY + 16 : null,
       noteTargetX: Number.isFinite(source.noteTargetX) ? source.noteTargetX + 16 : null,
@@ -998,6 +1100,7 @@ function distributeSelection(direction) {
 }
 
 function selectItem(id, additive) {
+  state.activeNoteId = null;
   if (!additive) state.selection.clear();
   if (additive && state.selection.has(id)) state.selection.delete(id);
   else state.selection.add(id);
@@ -1044,6 +1147,7 @@ function containsRect(outer, inner) {
 }
 
 function clearSelection() {
+  state.activeNoteId = null;
   state.selection.clear();
   state.primaryId = null;
   render();
@@ -1066,7 +1170,7 @@ function startMarquee(event) {
     pointerType: event.pointerType,
     baseSelection,
     originalSelection,
-    clearOnClick: state.toolMode === "select" &&
+    clearOnClick: ["smart", "select"].includes(state.toolMode) &&
       (event.target === ui.slide || event.target === ui["base-canvas"] || event.target === ui.objects),
     marquee,
     active: false,
@@ -1115,23 +1219,28 @@ function setToolMode(mode, showFeedback = true) {
   if (nextMode !== "box") state.previousToolMode = nextMode;
   state.toolMode = nextMode;
   const boxMode = state.toolMode === "box";
+  const smartMode = state.toolMode === "smart";
   const selectMode = state.toolMode === "select";
   const moveMode = state.toolMode === "move";
   ui.slide.classList.toggle("box-select-mode", boxMode);
+  ui.slide.classList.toggle("smart-tool-mode", smartMode);
   ui.slide.classList.toggle("select-tool-mode", selectMode);
   ui.slide.classList.toggle("move-tool-mode", moveMode);
   document.body.classList.toggle("box-mode", boxMode);
+  document.body.classList.toggle("smart-mode", smartMode);
   document.body.classList.toggle("select-mode", selectMode);
   document.body.classList.toggle("move-mode", moveMode);
   for (const button of ui["mode-hud"].querySelectorAll("[data-tool-mode]")) {
     button.setAttribute("aria-pressed", String(!boxMode && button.dataset.toolMode === state.toolMode));
   }
-  const label = boxMode ? "Box select" : selectMode ? "Select" : "Move";
+  const label = boxMode ? "Box select" : smartMode ? "Smart" : selectMode ? "Select" : "Move";
   ui["mode-help"].textContent = boxMode
     ? "Drag right to enclose · drag left to touch"
-    : selectMode
-      ? "Click to select · drag empty space for a selection box"
-      : "Drag components to move · starts after 5 px";
+    : smartMode
+      ? "Click to select · drag selected components · drag empty space to box-select"
+      : selectMode
+        ? "Click to select · drag empty space for a selection box"
+        : "Drag components to move · starts after 5 px";
   ui["mode-status"].textContent = `${label} tool active`;
   if (changed && showFeedback) {
     ui["mode-hud"].classList.remove("mode-changed");
@@ -1193,6 +1302,7 @@ function restoreHistory(direction) {
   if (next < 0 || next >= state.history.length) return;
   state.historyIndex = next;
   state.items = new Map(JSON.parse(state.history[next]).map((item) => [item.id, item]));
+  if (state.activeNoteId && !findNote(state.activeNoteId)) state.activeNoteId = null;
   state.selection = new Set([...state.selection].filter((id) => state.items.has(id)));
   state.primaryId = state.items.has(state.primaryId) ? state.primaryId : [...state.selection].at(-1) || null;
   render();
@@ -1224,18 +1334,23 @@ async function exportToCodex(mode = "folder") {
 
     let folderError = null;
     try {
-      const root = await getWorkspaceDirectory();
-      if (root) {
-        const location = LayoutLensWorkspaceExport.requestLocation(root, requestName);
+      const requestLibrary = await getRequestLibraryDirectory();
+      if (requestLibrary) {
+        const location = LayoutLensWorkspaceExport.requestLocation(requestLibrary, requestName);
         const artifacts = await buildArtifacts(location);
-        const saved = await LayoutLensWorkspaceExport.writeArtifacts(root, requestName, artifacts);
+        const saved = await LayoutLensWorkspaceExport.writeArtifacts(requestLibrary, requestName, artifacts);
         await navigator.clipboard.writeText(artifacts.prompt);
-        showExportDialog(`Saved and verified ${saved.fileCount} files in the selected folder “${saved.projectName}”. The request path inside it is ${saved.relativePath}. The prompt was copied; paste it into Codex and press Enter.`, artifacts.prompt);
+        showExportDialog(`Saved and verified ${saved.fileCount} files in Documents > ${saved.documentsRelativePath}. The prompt was copied; paste it into the Codex project you want to edit.`, artifacts.prompt);
         return;
       }
     } catch (error) {
       if (error?.name === "AbortError") {
         showToast("Folder selection canceled — nothing was saved");
+        return;
+      }
+      if (error?.code === "INVALID_REQUEST_LIBRARY") {
+        showToast(error.message);
+        openWorkspaceDialog();
         return;
       }
       folderError = error;
@@ -1244,7 +1359,7 @@ async function exportToCodex(mode = "folder") {
     const artifacts = await buildArtifacts(null);
     await downloadArtifactsZip(requestName, artifacts);
     await navigator.clipboard.writeText(artifacts.prompt);
-    showExportDialog(`Chrome could not write directly to the workspace${folderError ? ` (${folderError.message})` : ""}. The ZIP was downloaded and the prompt was copied. Attach the ZIP to Codex, then paste the prompt.`, artifacts.prompt);
+    showExportDialog(`Chrome could not write directly to LayoutLens Requests${folderError ? ` (${folderError.message})` : ""}. The ZIP was downloaded and the prompt was copied. Attach the ZIP to Codex, then paste the prompt.`, artifacts.prompt);
   } catch (error) {
     showToast(error.message || "Export failed");
   } finally {
@@ -1256,7 +1371,7 @@ async function exportToCodex(mode = "folder") {
 
 async function buildArtifacts(location = null) {
   const targetBlob = await renderTargetBlob();
-  const hasNotes = [...state.items.values()].some((item) => !item.hidden && item.note?.trim());
+  const hasNotes = [...state.items.values()].some((item) => !item.hidden && hasWrittenNotes(item));
   const annotatedBlob = hasNotes ? await renderTargetBlob(true) : null;
   const beforeBlob = await dataUrlToBlob(state.session.screenshot);
   const changes = changeManifest();
@@ -1277,13 +1392,11 @@ function changeManifest() {
 }
 
 function buildPrompt(selectedLocation = null) {
-  const location = selectedLocation
-    ? `The selected project folder is \`${selectedLocation.projectName}\`.\nThe UI request path relative to that selected folder is \`${selectedLocation.relativePath}\`. Resolve this path from the selected project root; do not prepend the folder name again.`
-    : "The attached ZIP contains a UI request with before.png, target.png, changes.json, and prompt.md.";
-  const annotationGuidance = [...state.items.values()].some((item) => item.note?.trim())
-    ? "\n- Written notes in `changes.json` are authoritative for note-only changes. Use `annotated.png` to see each note's free-form arrow target. Note boxes and arrows are instructions, not UI to implement."
+  const location = LayoutLensWorkspaceExport.promptLocation(selectedLocation);
+  const annotationGuidance = [...state.items.values()].some((item) => hasWrittenNotes(item))
+    ? " Use `annotated.png` for note targets."
     : "";
-  return `Implement the UI changes in this visual request.\n\n${location}\n\nAuthority order:\n1. \`changes.json\` is the authoritative record of every requested change, element identity, selector hint, note, and geometric intent.\n2. Written annotations are authoritative for note-only changes, even if the requested result is not visibly rendered in \`target.png\`.\n3. \`target.png\` previews direct visual and geometric edits and may not show note-only instructions.\n4. \`before.png\` is the original state.${annotationGuidance}\n\n- Prefer the role, accessible name, and container context in \`selectorHints.preferred\` over fragile positional CSS selectors. Check \`selectorMatchCount\` and use the recorded fallbacks when necessary.\n- Inspect the existing implementation before editing. Do not translate the recorded coordinates into brittle absolute positioning. Reproduce the design using the application's existing components and responsive layout system.\n- Preserve behavior and UI that were not explicitly changed.\n- Treat any screenshot compositing artifacts as non-design details.\n- Run the app and verify the edited viewport against \`target.png\` and all authoritative notes after implementation.\n\nSource page: ${state.session.url}`;
+  return `Implement the UI changes in this visual request in the project currently open in Codex.\n\n${location}\n\nRead \`changes.json\` first; it is authoritative for requested changes, element identity, selectors, geometry, and notes.${annotationGuidance} Use \`target.png\` as the visual preview and \`before.png\` as the original.\n\nImplement responsively with the app's existing components, preserve unrelated behavior, then run the app and compare the result with the request.\n\nSource: ${state.session.url}`;
 }
 
 async function renderTargetBlob(withAnnotations = false) {
@@ -1338,31 +1451,34 @@ function drawCanvasAnnotations(context, ratioX, ratioY) {
   context.save();
   context.scale(ratioX, ratioY);
   for (const item of state.items.values()) {
-    if (item.hidden || !item.note?.trim()) continue;
-    ensureNotePosition(item);
-    ensureNoteTarget(item);
-    const target = { x: item.noteTargetX, y: item.noteTargetY };
-    const noteRect = { x: item.noteX, y: item.noteY, width: NOTE_WIDTH, height: NOTE_HEIGHT };
-    const start = pointOnRectToward(noteRect, target);
-    drawArrow(context, start, target);
+    if (item.hidden) continue;
+    for (const note of notesForItem(item).filter((candidate) => candidate.text?.trim())) {
+      ensureNotePosition(item, note);
+      ensureNotePointers(item, note);
+      const noteRect = { x: note.x, y: note.y, width: NOTE_WIDTH, height: NOTE_HEIGHT };
+      for (const pointer of note.pointers) {
+        const target = { x: pointer.x, y: pointer.y };
+        drawArrow(context, pointOnRectToward(noteRect, target), target);
+      }
 
-    context.fillStyle = "rgba(255,248,214,.97)";
-    context.strokeStyle = "#a92e79";
-    context.lineWidth = 1;
-    roundedRectPath(context, noteRect.x, noteRect.y, noteRect.width, noteRect.height, 7);
-    context.fill();
-    context.stroke();
-    context.beginPath();
-    context.moveTo(noteRect.x, noteRect.y + 25);
-    context.lineTo(noteRect.x + noteRect.width, noteRect.y + 25);
-    context.strokeStyle = "rgba(169,46,121,.35)";
-    context.stroke();
-    context.fillStyle = "#8e2768";
-    context.font = "bold 10px Arial, sans-serif";
-    context.fillText("NOTE", noteRect.x + 9, noteRect.y + 17);
-    context.fillStyle = "#3d3020";
-    context.font = "12px Arial, sans-serif";
-    drawWrappedText(context, item.note.trim(), noteRect.x + 9, noteRect.y + 43, noteRect.width - 18, 15, 3);
+      context.fillStyle = "rgba(255,248,214,.97)";
+      context.strokeStyle = "#a92e79";
+      context.lineWidth = 1;
+      roundedRectPath(context, noteRect.x, noteRect.y, noteRect.width, noteRect.height, 7);
+      context.fill();
+      context.stroke();
+      context.beginPath();
+      context.moveTo(noteRect.x, noteRect.y + 25);
+      context.lineTo(noteRect.x + noteRect.width, noteRect.y + 25);
+      context.strokeStyle = "rgba(169,46,121,.35)";
+      context.stroke();
+      context.fillStyle = "#8e2768";
+      context.font = "bold 10px Arial, sans-serif";
+      context.fillText("NOTE", noteRect.x + 9, noteRect.y + 17);
+      context.fillStyle = "#3d3020";
+      context.font = "12px Arial, sans-serif";
+      drawWrappedText(context, note.text.trim(), noteRect.x + 9, noteRect.y + 43, noteRect.width - 18, 15, 3);
+    }
   }
   context.restore();
 }
@@ -1413,17 +1529,36 @@ function drawWrappedText(context, text, x, y, maxWidth, lineHeight, maxLines) {
   lines.slice(0, maxLines).forEach((value, index) => context.fillText(value, x, y + index * lineHeight));
 }
 
-async function getWorkspaceDirectory() {
+async function getRequestLibraryDirectory() {
   if (!("showDirectoryPicker" in window)) return null;
-  const previous = await directoryStore.get();
-  const pickerOptions = {
-    id: "layoutlens-workspace",
+  const stored = await requestLibraryStore.get();
+  const permitted = await requestLibraryWithPermission(stored);
+  if (permitted) return permitted;
+
+  const handle = await window.showDirectoryPicker({
+    id: "layoutlens-request-library",
     mode: "readwrite",
-    startIn: previous || "documents"
-  };
-  const handle = await window.showDirectoryPicker(pickerOptions);
-  await directoryStore.set(handle);
+    startIn: "documents"
+  });
+  if (handle.name !== LayoutLensWorkspaceExport.REQUEST_LIBRARY_NAME) {
+    const error = new Error(`Select or create the folder “${LayoutLensWorkspaceExport.REQUEST_LIBRARY_NAME}” inside Documents.`);
+    error.code = "INVALID_REQUEST_LIBRARY";
+    throw error;
+  }
+  await requestLibraryStore.set(handle);
   return handle;
+}
+
+async function requestLibraryWithPermission(handle) {
+  if (!handle || handle.kind !== "directory" || handle.name !== LayoutLensWorkspaceExport.REQUEST_LIBRARY_NAME) return null;
+  const options = { mode: "readwrite" };
+  try {
+    if (await handle.queryPermission(options) === "granted") return handle;
+    if (await handle.requestPermission(options) === "granted") return handle;
+  } catch (error) {
+    console.warn("Stored request-library permission is unavailable", error);
+  }
+  return null;
 }
 
 async function downloadArtifactsZip(name, artifacts) {
@@ -1446,7 +1581,7 @@ async function downloadArtifactsZip(name, artifacts) {
   }
 }
 
-const directoryStore = {
+const requestLibraryStore = {
   async db() {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open("layoutlens", 1);
@@ -1458,7 +1593,7 @@ const directoryStore = {
   async get() {
     const db = await this.db();
     return new Promise((resolve, reject) => {
-      const request = db.transaction("settings").objectStore("settings").get("workspace");
+      const request = db.transaction("settings").objectStore("settings").get("request-library");
       request.onsuccess = () => resolve(request.result || null);
       request.onerror = () => reject(request.error);
     });
@@ -1466,7 +1601,7 @@ const directoryStore = {
   async set(handle) {
     const db = await this.db();
     return new Promise((resolve, reject) => {
-      const request = db.transaction("settings", "readwrite").objectStore("settings").put(handle, "workspace");
+      const request = db.transaction("settings", "readwrite").objectStore("settings").put(handle, "request-library");
       request.onsuccess = () => resolve();
       request.onerror = () => reject(request.error);
     });
@@ -1558,14 +1693,116 @@ function sampledBackground(rect) {
 function sourceItem(item) { return state.items.get(item.sourceId) || item; }
 function selectedItems() { return [...state.selection].map((id) => state.items.get(id)).filter(Boolean); }
 function primaryItem() { return state.items.get(state.primaryId) || null; }
+function notesForItem(item) {
+  item.notes ||= [];
+  if (!item.notes.length && (item.noteOpen || item.note)) {
+    const pointers = Number.isFinite(item.noteTargetX) && Number.isFinite(item.noteTargetY)
+      ? [{ id: `pointer-${crypto.randomUUID()}`, x: item.noteTargetX, y: item.noteTargetY, targetId: item.noteTargetId || item.id }]
+      : [];
+    item.notes.push({
+      id: `note-${crypto.randomUUID()}`,
+      text: item.note || "",
+      open: Boolean(item.noteOpen || item.note),
+      x: item.noteX,
+      y: item.noteY,
+      pointers
+    });
+    Object.assign(item, { note: "", noteOpen: false, noteX: null, noteY: null, noteTargetX: null, noteTargetY: null, noteTargetId: null });
+  }
+  return item.notes;
+}
+function findNote(noteId) {
+  for (const item of state.items.values()) {
+    const note = notesForItem(item).find((candidate) => candidate.id === noteId);
+    if (note) return { item, note };
+  }
+  return null;
+}
+function primaryNoteForItem(item) {
+  const notes = notesForItem(item);
+  return notes.find((note) => note.id === state.activeNoteId) || notes[0] || null;
+}
+function removeNote(item, noteId) {
+  const index = notesForItem(item).findIndex((note) => note.id === noteId);
+  if (index >= 0) item.notes.splice(index, 1);
+  if (state.activeNoteId === noteId) state.activeNoteId = null;
+}
+function hasWrittenNotes(item) { return notesForItem(item).some((note) => note.text?.trim()); }
+function onCopyNote(event) {
+  if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) || !state.activeNoteId) return;
+  event.preventDefault();
+  copyActiveNote(event.clipboardData);
+}
+function onPasteNote(event) {
+  if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+  const serialized = event.clipboardData?.getData("application/x-layoutlens-note");
+  if (serialized) {
+    try {
+      const clipboard = JSON.parse(serialized);
+      if (typeof clipboard.text === "string" && Array.isArray(clipboard.pointers)) state.noteClipboard = clipboard;
+    } catch (error) {
+      console.warn("Ignored an invalid LayoutLens note on the clipboard", error);
+    }
+  }
+  if (!state.noteClipboard) return;
+  event.preventDefault();
+  pasteCopiedNote();
+}
+function copyActiveNote(clipboardData = null) {
+  const found = findNote(state.activeNoteId);
+  if (!found) return;
+  ensureNotePosition(found.item, found.note);
+  ensureNotePointers(found.item, found.note);
+  state.noteClipboard = {
+    ownerId: found.item.id,
+    text: found.note.text,
+    pointers: found.note.pointers.map((pointer) => ({
+      dx: pointer.x - found.note.x,
+      dy: pointer.y - found.note.y
+    }))
+  };
+  clipboardData?.setData("application/x-layoutlens-note", JSON.stringify(state.noteClipboard));
+  clipboardData?.setData("text/plain", found.note.text);
+  showToast("Note copied — click where you want it, then paste");
+}
+function pasteCopiedNote() {
+  const clipboard = state.noteClipboard;
+  if (!clipboard) return;
+  const point = state.pastePoint || { x: 24, y: 24 };
+  const owner = smallestItemAtPoint(point) || state.items.get(clipboard.ownerId);
+  if (!owner) return showToast("Click the canvas before pasting the note");
+  const x = Math.max(0, Math.min(state.session.viewport.width - NOTE_WIDTH, point.x));
+  const y = Math.max(0, Math.min(state.session.viewport.height - NOTE_HEIGHT, point.y));
+  const pointers = clipboard.pointers.map(({ dx, dy }) => {
+    const pointerPoint = {
+      x: Math.max(0, Math.min(state.session.viewport.width, x + dx)),
+      y: Math.max(0, Math.min(state.session.viewport.height, y + dy))
+    };
+    return {
+      id: `pointer-${crypto.randomUUID()}`,
+      ...pointerPoint,
+      targetId: smallestItemAtPoint(pointerPoint)?.id || null
+    };
+  });
+  const note = createNote(owner, { text: clipboard.text, x, y, pointers, open: true });
+  state.selection = new Set([owner.id]);
+  state.primaryId = owner.id;
+  state.activeNoteId = note.id;
+  state.pastePoint = { x: Math.min(state.session.viewport.width - NOTE_WIDTH, x + 16), y: Math.min(state.session.viewport.height - NOTE_HEIGHT, y + 16) };
+  commitHistory();
+  render();
+  showToast("Note pasted with the same arrow direction");
+}
 function setItemPosition(item, x, y) {
   const dx = x - item.x;
   const dy = y - item.y;
   item.x = x;
   item.y = y;
-  if (Number.isFinite(item.noteTargetX) && Number.isFinite(item.noteTargetY)) {
-    item.noteTargetX += dx;
-    item.noteTargetY += dy;
+  for (const note of notesForItem(item)) {
+    for (const pointer of note.pointers || []) {
+      pointer.x += dx;
+      pointer.y += dy;
+    }
   }
 }
 function geometry(item) {
@@ -1574,9 +1811,20 @@ function geometry(item) {
     y: item.y,
     width: item.width,
     height: item.height,
-    noteTargetX: item.noteTargetX,
-    noteTargetY: item.noteTargetY
+    notePointers: notesForItem(item).flatMap((note) => (note.pointers || []).map((pointer) => ({
+      noteId: note.id,
+      pointerId: pointer.id,
+      x: pointer.x,
+      y: pointer.y
+    })))
   };
+}
+function restorePointerPositions(item, positions = [], dx = 0, dy = 0) {
+  for (const position of positions) {
+    const note = notesForItem(item).find((candidate) => candidate.id === position.noteId);
+    const pointer = note?.pointers.find((candidate) => candidate.id === position.pointerId);
+    if (pointer) Object.assign(pointer, { x: position.x + dx, y: position.y + dy });
+  }
 }
 function selectionBounds(rects) {
   const left = Math.min(...rects.map((rect) => rect.x));
@@ -1587,7 +1835,7 @@ function selectionBounds(rects) {
 }
 function roundedRect(rect) { return Object.fromEntries(["x", "y", "width", "height"].map((key) => [key, Math.round(rect[key] * 10) / 10])); }
 function needsOriginMask(item) { return item.hidden || Math.abs(item.x - item.original.x) > .5 || Math.abs(item.y - item.original.y) > .5 || Math.abs(item.width - item.original.width) > .5 || Math.abs(item.height - item.original.height) > .5 || Math.abs(item.rotation) > .5; }
-function isModified(item) { return item.isClone || needsOriginMask(item) || Boolean(item.note); }
+function isModified(item) { return item.isClone || needsOriginMask(item) || hasWrittenNotes(item); }
 function angle(center, point) { return Math.atan2(point.y - center.y, point.x - center.x) * 180 / Math.PI + 90; }
 function normalizeAngle(value) { return ((value + 180) % 360 + 360) % 360 - 180; }
 function slidePoint(event) { const rect = ui.slide.getBoundingClientRect(); return { x: (event.clientX - rect.left) / state.scale, y: (event.clientY - rect.top) / state.scale }; }
