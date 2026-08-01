@@ -13,6 +13,8 @@ function item(overrides = {}) {
   return {
     id: "item-1",
     selector: ".card",
+    xpath: "/html/body/div[1]",
+    xpathMatchCount: 1,
     label: "Card",
     role: "component",
     original: { x: 10, y: 20, width: 100, height: 60 },
@@ -36,6 +38,8 @@ test("final manifest records movement without inventing a duplicate", () => {
   assert.equal(manifest.changes.length, 1);
   assert.equal(manifest.changes[0].id, "item-1");
   assert.equal(manifest.changes[0].selector, ".card");
+  assert.equal(manifest.changes[0].xpath, "/html/body/div[1]");
+  assert.equal(manifest.changes[0].xpathMatchCount, 1);
   assert.equal(manifest.changes[0].action, "move-resize");
   assert.deepEqual(manifest.changes[0].before, { x: 10, y: 20, width: 100, height: 60 });
   assert.deepEqual(manifest.changes[0].after, { x: 42, y: 36, width: 100, height: 60 });
@@ -130,6 +134,8 @@ test("a free-form note pointer identifies the smallest child selected at its end
   assert.equal(target.role, "button");
   assert.equal(target.accessibleName, "Full calendar");
   assert.equal(target.selectorMatchCount, 2);
+  assert.equal(target.xpath, "/html/body/div[1]");
+  assert.equal(target.xpathMatchCount, 1);
 });
 
 test("multiple notes and arrows are preserved in the manifest", () => {

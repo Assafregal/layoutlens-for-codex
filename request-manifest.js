@@ -41,6 +41,8 @@
         accessibleName: pointerTarget.accessibleName || null,
         selector: pointerTarget.selector,
         selectorMatchCount: Number.isInteger(pointerTarget.selectorMatchCount) ? pointerTarget.selectorMatchCount : null,
+        xpath: pointerTarget.xpath || null,
+        xpathMatchCount: Number.isInteger(pointerTarget.xpathMatchCount) ? pointerTarget.xpathMatchCount : null,
         selectorHints: pointerTarget.selectorHints || null
       }
     };
@@ -71,12 +73,15 @@
       id: item.id,
       selector: item.selector,
       selectorMatchCount: Number.isInteger(item.selectorMatchCount) ? item.selectorMatchCount : null,
+      xpath: item.xpath || null,
+      xpathMatchCount: Number.isInteger(item.xpathMatchCount) ? item.xpathMatchCount : null,
       fallbackSelectors: item.fallbackSelectors || [],
       selectorHints: item.selectorHints || {
         preferred: item.accessibleName
           ? { strategy: "role-and-accessible-name", role: item.role, accessibleName: item.accessibleName, container: item.containerContext || null }
           : { strategy: "css", selector: item.selector },
         css: { selector: item.selector, matchCount: Number.isInteger(item.selectorMatchCount) ? item.selectorMatchCount : null },
+        xpath: { selector: item.xpath || null, matchCount: Number.isInteger(item.xpathMatchCount) ? item.xpathMatchCount : null },
         fallbacks: item.fallbackSelectors || []
       },
       accessibleName: item.accessibleName || null,

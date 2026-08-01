@@ -95,6 +95,8 @@
       accessibleName: identity.accessibleName,
       selector: identity.selector,
       selectorMatchCount: identity.selectorMatchCount,
+      xpath: identity.xpath,
+      xpathMatchCount: identity.xpathMatchCount,
       fallbackSelectors: identity.fallbackSelectors,
       containerContext: identity.containerContext,
       selectorHints: identity.selectorHints,
@@ -154,6 +156,8 @@
     const containerContext = containerFor(element);
     const candidates = cssSelectorCandidates(element);
     const preferredCss = candidates.find((candidate) => candidate.matchCount === 1) || candidates[0] || { value: element.tagName.toLowerCase(), matchCount: 0 };
+    const xpath = xpathFor(element);
+    const xpathMatchCount = xpathCount(xpath);
     const fallbackSelectors = candidates
       .filter((candidate) => candidate.value !== preferredCss.value)
       .slice(0, 5)
@@ -162,6 +166,8 @@
       accessibleName: accessibleName || null,
       selector: preferredCss.value,
       selectorMatchCount: preferredCss.matchCount,
+      xpath,
+      xpathMatchCount,
       fallbackSelectors,
       containerContext,
       selectorHints: {
@@ -169,6 +175,7 @@
           ? { strategy: "role-and-accessible-name", role, accessibleName, container: containerContext }
           : { strategy: "css", selector: preferredCss.value },
         css: { selector: preferredCss.value, matchCount: preferredCss.matchCount },
+        xpath: { selector: xpath, matchCount: xpathMatchCount },
         fallbacks: fallbackSelectors
       }
     };
@@ -215,6 +222,7 @@
     const container = closestMeaningfulContainer(element);
     if (!container) return null;
     const selector = stableSelectorFor(container);
+    const xpath = xpathFor(container);
     const accessibleName = accessibleNameFor(container) || null;
     const heading = container.querySelector("h1, h2, h3, h4, h5, h6");
     return {
@@ -223,7 +231,9 @@
       accessibleName,
       label: accessibleName || normalizedText(heading?.textContent).slice(0, 120) || null,
       selector,
-      selectorMatchCount: selector ? selectorCount(selector) : 0
+      selectorMatchCount: selector ? selectorCount(selector) : 0,
+      xpath,
+      xpathMatchCount: xpathCount(xpath)
     };
   }
 
@@ -271,6 +281,49 @@
 
   function cssAttributeValue(value) {
     return String(value).replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+  }
+
+  function xpathFor(element) {
+    if (!(element instanceof Element)) return null;
+    if (element.id) {
+      const byId = `//*[@id=${xpathLiteral(element.id)}]`;
+      if (xpathCount(byId) === 1) return byId;
+    }
+    const tag = element.tagName.toLowerCase();
+    for (const attr of ["data-testid", "data-test", "aria-label", "name", "title"]) {
+      const value = element.getAttribute(attr);
+      if (!value) continue;
+      const byAttribute = `//${tag}[@${attr}=${xpathLiteral(value)}]`;
+      if (xpathCount(byAttribute) === 1) return byAttribute;
+    }
+    const parts = [];
+    let current = element;
+    while (current instanceof Element) {
+      const currentTag = current.tagName.toLowerCase();
+      const siblings = current.parentElement
+        ? [...current.parentElement.children].filter((sibling) => sibling.tagName === current.tagName)
+        : [];
+      const position = siblings.length > 1 ? `[${siblings.indexOf(current) + 1}]` : "";
+      parts.unshift(`${currentTag}${position}`);
+      current = current.parentElement;
+    }
+    return `/${parts.join("/")}`;
+  }
+
+  function xpathLiteral(value) {
+    const text = String(value);
+    if (!text.includes("'")) return `'${text}'`;
+    if (!text.includes('"')) return `"${text}"`;
+    return `concat(${text.split("'").map((part) => `'${part}'`).join(', "\'", ')})`;
+  }
+
+  function xpathCount(xpath) {
+    if (!xpath) return 0;
+    try {
+      return document.evaluate(xpath, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null).snapshotLength;
+    } catch {
+      return 0;
+    }
   }
 
   function selectorCount(selector) {

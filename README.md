@@ -10,7 +10,7 @@ It captures the current browser viewport, discovers meaningful components from t
 
 - `before.png` — the original viewport
 - `target.png` — the visually edited result
-- `changes.json` — selectors, before/after geometry, notes, and actions
+- `changes.json` — CSS selectors, XPath locators, before/after geometry, notes, and actions
 - `prompt.md` — a ready-made Codex implementation prompt
 
 ## Install in Chrome

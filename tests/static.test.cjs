@@ -115,6 +115,10 @@ test("collector preserves interactive controls before applying its candidate lim
   assert.doesNotMatch(collector, /candidates\.map\(toDescriptor\)/);
   assert.match(collector, /strategy: "role-and-accessible-name"/);
   assert.match(collector, /selectorMatchCount/);
+  assert.match(collector, /xpathMatchCount/);
+  assert.match(collector, /function xpathFor/);
+  assert.match(collector, /function xpathLiteral/);
+  assert.match(collector, /document\.evaluate\(xpath/);
   assert.match(collector, /fallbackSelectors/);
   assert.match(collector, /containerContext/);
   assert.match(collector, /function accessibleNameFor/);
